@@ -61,6 +61,12 @@ def llama_coder():
 
 
 CODER_ID = "virgo-coder"
+CODER2_ID = "virgo-coder2"
+
+
+def llama_coder2():
+    """An optional second coding model (VIRGO_CODER2_MODEL set and not "off")."""
+    return bool(os.environ.get("VIRGO_LLAMA_URL", "").strip()) and os.environ.get("VIRGO_CODER2_MODEL", "").strip().lower() not in ("", "off")
 
 
 def llama_bayon():
@@ -208,6 +214,8 @@ def models():
     tools = [m for i, m in enumerate(ids) if llama_name and (i == 0 or (m == "virgo-1.0-bayon" and llama_bayon()))]
     # Virgo Coder's own coding model (not a chat model): the website's Coder offers it.
     coder = [{"id": CODER_ID, "name": os.environ.get("VIRGO_CODER_NAME", "").strip() or "Qwen3.6 Coder 35B"}] if llama_coder() else []
+    if llama_coder2():
+        coder.append({"id": CODER2_ID, "name": os.environ.get("VIRGO_CODER2_NAME", "").strip() or "Coder 2"})
     return {**info, "chat_models": ids, "chat_names": names, "tool_models": tools, "coder_models": coder} if isinstance(info, dict) else info
 
 
@@ -248,7 +256,9 @@ def chat_completions(body: dict = Body(...)):
     if not isinstance(body.get("messages"), list) or not body["messages"]:
         raise HTTPException(400, "No messages.")
     wanted = str(body.get("model") or "").lower()
-    body["model"] = "coder" if "coder" in wanted and llama_coder() else "bayon" if "bayon" in wanted and llama_bayon() else "angkor"
+    body["model"] = ("coder2" if "coder2" in wanted and llama_coder2()
+                     else "coder" if "coder" in wanted and "coder2" not in wanted and llama_coder()
+                     else "bayon" if "bayon" in wanted and llama_bayon() else "angkor")
     body["max_tokens"] = max(1, min(int(body.get("max_tokens") or 1024), 4096))
     # No thinking first unless asked: Gemma 4 can spend the whole budget thinking (see llama_chat.py).
     body.setdefault("chat_template_kwargs", {"enable_thinking": os.environ.get("VIRGO_LLAMA_THINK") == "1"})
