@@ -59,6 +59,10 @@ services:
       # sits in RAM next to the voice. ~22 GB download on first use. VIRGO_CODER_MODEL=off turns it off.
       CODER_MODEL: ${VIRGO_CODER_MODEL:-unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M}
       CODER_ARGS: -c ${VIRGO_CODER_CTX:-32768} --jinja --no-mmproj --reasoning-budget 0 ${VIRGO_CODER_ARGS:-}
+      # An optional second coding model (off unless VIRGO_CODER2_MODEL is set), e.g. a community fine-tune;
+      # VIRGO_CODER2_ARGS can name the exact file (--hf-file …). See .env.example.
+      CODER2_MODEL: ${VIRGO_CODER2_MODEL:-}
+      CODER2_ARGS: -c ${VIRGO_CODER2_CTX:-32768} --jinja --no-mmproj ${VIRGO_CODER2_ARGS:-}
     # Start after Virgo has loaded its voice and ears, so they always get their GPU memory first.
     depends_on:
       virgo: { condition: service_healthy }
