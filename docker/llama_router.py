@@ -1,13 +1,15 @@
-"""Virgo's llama.cpp switcher: one GPU, two Gemma 4 models, one loaded at a time.
+"""Virgo's llama.cpp switcher: one GPU, several models, one loaded at a time.
 
   Angkor-2.0 (Gemma 4 26B A4B) runs normally: chat and live voice.
-  Bayon-2.0  (Gemma 4 31B) loads when a request asks for it ("model": "bayon"); after BAYON_IDLE seconds
-             without Bayon questions (default 600), Angkor-2.0 comes back so voice is fast again.
+  Bayon-2.0  (Gemma 4 31B) loads when a request asks for it ("model": "bayon").
+  Coder      (CODER_MODEL, e.g. Qwen3.6-35B-A3B) loads when Virgo Coder asks for it ("model": "coder").
+After BAYON_IDLE seconds without questions for the other model (default 600), Angkor-2.0 comes back so
+voice is fast again.
 
 It listens where llama-server did (port 8080) and passes requests to a llama-server it starts on 8081.
 A switch waits for the answers in progress to finish, then stops one model and starts the other
 (about 30-90 s). Settings (docker-compose.yml): ANGKOR_MODEL / ANGKOR_ARGS, BAYON_MODEL / BAYON_ARGS
-(no BAYON_MODEL: Angkor only), BAYON_IDLE.
+(no BAYON_MODEL: Angkor only), CODER_MODEL / CODER_ARGS (no CODER_MODEL: no coder model), BAYON_IDLE.
 """
 import http.client
 import http.server
@@ -24,6 +26,8 @@ SERVER = os.environ.get("LLAMA_SERVER", "/app/llama-server")
 MODELS = {"angkor": (os.environ.get("ANGKOR_MODEL", ""), os.environ.get("ANGKOR_ARGS", ""))}
 if os.environ.get("BAYON_MODEL", "").strip():
     MODELS["bayon"] = (os.environ["BAYON_MODEL"].strip(), os.environ.get("BAYON_ARGS", ""))
+if os.environ.get("CODER_MODEL", "").strip().lower() not in ("", "off"):
+    MODELS["coder"] = (os.environ["CODER_MODEL"].strip(), os.environ.get("CODER_ARGS", ""))
 IDLE = int(os.environ.get("BAYON_IDLE", "600") or 600)
 
 state = {"name": None, "proc": None, "active": 0, "last": time.time()}
@@ -90,12 +94,12 @@ def release():
 
 
 def back_to_angkor():
-    """Bayon unused for a while: load Angkor-2.0 again (fast chat and voice)."""
+    """Bayon or the coder model unused for a while: load Angkor-2.0 again (fast chat and voice)."""
     while True:
         time.sleep(30)
         with cond:
-            if state["name"] == "bayon" and state["active"] == 0 and time.time() - state["last"] > IDLE:
-                log(f"Bayon idle for {IDLE} s: back to Angkor")
+            if state["name"] not in (None, "angkor") and state["active"] == 0 and time.time() - state["last"] > IDLE:
+                log(f"{state['name']} idle for {IDLE} s: back to Angkor")
                 try:
                     start("angkor")
                 except Exception as err:
@@ -107,6 +111,8 @@ def which(body):
         asked = str(json.loads(body or b"{}").get("model") or "").lower()
     except ValueError:
         asked = ""
+    if "coder" in asked and "coder" in MODELS:
+        return "coder"
     return "bayon" if "bayon" in asked and "bayon" in MODELS else "angkor"
 
 
