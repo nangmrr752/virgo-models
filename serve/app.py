@@ -55,6 +55,14 @@ def chat_models():
     return found
 
 
+def llama_coder():
+    """Virgo Coder's own model runs through llama.cpp's switcher too (on unless VIRGO_CODER_MODEL=off)."""
+    return bool(os.environ.get("VIRGO_LLAMA_URL", "").strip()) and os.environ.get("VIRGO_CODER_MODEL", "").strip().lower() != "off"
+
+
+CODER_ID = "virgo-coder"
+
+
 def llama_bayon():
     """Bayon-2.0 runs through llama.cpp (the llama service's switcher loads it on demand)."""
     return bool(os.environ.get("VIRGO_LLAMA_URL", "").strip() and os.environ.get("VIRGO_BAYON_MODEL", "").strip())
@@ -198,7 +206,9 @@ def models():
     names = {m: (llama_name if i == 0 and llama_name else bayon_name if "bayon" in m else "Angkor-1.0") for i, m in enumerate(ids)}
     # The models that can call tools through /v1/chat/completions (the llama.cpp ones): Virgo Coder offers these.
     tools = [m for i, m in enumerate(ids) if llama_name and (i == 0 or (m == "virgo-1.0-bayon" and llama_bayon()))]
-    return {**info, "chat_models": ids, "chat_names": names, "tool_models": tools} if isinstance(info, dict) else info
+    # Virgo Coder's own coding model (not a chat model): the website's Coder offers it.
+    coder = [{"id": CODER_ID, "name": os.environ.get("VIRGO_CODER_NAME", "").strip() or "Qwen3.6 Coder 35B"}] if llama_coder() else []
+    return {**info, "chat_models": ids, "chat_names": names, "tool_models": tools, "coder_models": coder} if isinstance(info, dict) else info
 
 
 @app.post("/v1/chat", dependencies=[Depends(auth)])
@@ -226,8 +236,9 @@ def chat(body: ChatBody):
 @app.post("/v1/chat/completions", dependencies=[Depends(auth)])
 def chat_completions(body: dict = Body(...)):
     """OpenAI-compatible chat with tool calling (Virgo Coder), passed straight to llama.cpp. llama-server
-    runs with --jinja, so it reads `tools` and answers with `tool_calls`. "model" picks Bayon-2.0 when it
-    names bayon (the switcher loads it on demand), else Angkor-2.0. Errors keep llama.cpp's own status."""
+    runs with --jinja, so it reads `tools` and answers with `tool_calls`. "model" picks the coder model
+    ("virgo-coder") or Bayon-2.0 when it names them (the switcher loads it on demand), else Angkor-2.0.
+    Errors keep llama.cpp's own status."""
     import urllib.error
     import urllib.request
 
@@ -237,7 +248,7 @@ def chat_completions(body: dict = Body(...)):
     if not isinstance(body.get("messages"), list) or not body["messages"]:
         raise HTTPException(400, "No messages.")
     wanted = str(body.get("model") or "").lower()
-    body["model"] = "bayon" if "bayon" in wanted and llama_bayon() else "angkor"
+    body["model"] = "coder" if "coder" in wanted and llama_coder() else "bayon" if "bayon" in wanted and llama_bayon() else "angkor"
     body["max_tokens"] = max(1, min(int(body.get("max_tokens") or 1024), 4096))
     # No thinking first unless asked: Gemma 4 can spend the whole budget thinking (see llama_chat.py).
     body.setdefault("chat_template_kwargs", {"enable_thinking": os.environ.get("VIRGO_LLAMA_THINK") == "1"})

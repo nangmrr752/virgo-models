@@ -54,6 +54,11 @@ services:
       BAYON_MODEL: ${VIRGO_BAYON_MODEL:-}
       BAYON_ARGS: -c ${VIRGO_BAYON_CTX:-8192} --jinja --no-mmproj --reasoning-budget ${VIRGO_BAYON_REASONING_BUDGET:-0} ${VIRGO_BAYON_ARGS:-}
       BAYON_IDLE: ${VIRGO_BAYON_IDLE:-600}
+      # Virgo Coder's own model, loaded only when the Coder asks for it (Angkor comes back after BAYON_IDLE).
+      # Qwen3.6-35B-A3B: a coding MoE with only 3B active per token, so it stays fast even when part of it
+      # sits in RAM next to the voice. ~22 GB download on first use. VIRGO_CODER_MODEL=off turns it off.
+      CODER_MODEL: ${VIRGO_CODER_MODEL:-unsloth/Qwen3.6-35B-A3B-GGUF:UD-Q4_K_M}
+      CODER_ARGS: -c ${VIRGO_CODER_CTX:-32768} --jinja --no-mmproj --reasoning-budget 0 ${VIRGO_CODER_ARGS:-}
     # Start after Virgo has loaded its voice and ears, so they always get their GPU memory first.
     depends_on:
       virgo: { condition: service_healthy }
