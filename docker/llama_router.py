@@ -1,18 +1,11 @@
-"""Virgo's llama.cpp switcher: one GPU, several models, one loaded at a time.
+"""One-GPU llama.cpp router: listen immediately, load models in the background.
 
-  Angkor-2.0 (Gemma 4 26B A4B) runs normally: chat and live voice.
-  Bayon-2.0  (Gemma 4 31B) loads when a request asks for it ("model": "bayon").
-  Coder      (CODER_MODEL, e.g. Qwen3.6-35B-A3B) loads when Virgo Coder asks for it ("model": "coder").
-  Coder 2    (CODER2_MODEL, optional) a second coding model, loaded for "model": "coder2".
-  Coder 3    (CODER3_MODEL, optional) a third, e.g. gpt-oss-120b with its experts in RAM, for "coder3".
-After BAYON_IDLE seconds without questions for the other model (default 600), Angkor-2.0 comes back so
-voice is fast again.
-
-It listens where llama-server did (port 8080) and passes requests to a llama-server it starts on 8081.
-A switch waits for the answers in progress to finish, then stops one model and starts the other
-(about 30-90 s). Settings (docker-compose.yml): ANGKOR_MODEL / ANGKOR_ARGS, BAYON_MODEL / BAYON_ARGS
-(no BAYON_MODEL: Angkor only), CODER_MODEL / CODER_ARGS (no CODER_MODEL: no coder model), BAYON_IDLE.
+Port 8080 is the control plane; a supervised llama-server runs on 8081. /health
+reports model readiness (503 while loading); /router includes the selected model,
+loading time, last error and active requests. Requests wait a bounded time for a
+model, while its background load can continue for the configured load timeout.
 """
+import collections
 import http.client
 import http.server
 import json
@@ -23,25 +16,49 @@ import threading
 import time
 import urllib.request
 
-INNER = 8081
+INNER = int(os.environ.get("LLAMA_INNER_PORT", "8081"))
+PORT = int(os.environ.get("LLAMA_ROUTER_PORT", "8080"))
 SERVER = os.environ.get("LLAMA_SERVER", "/app/llama-server")
 MODELS = {"angkor": (os.environ.get("ANGKOR_MODEL", ""), os.environ.get("ANGKOR_ARGS", ""))}
-if os.environ.get("BAYON_MODEL", "").strip():
-    MODELS["bayon"] = (os.environ["BAYON_MODEL"].strip(), os.environ.get("BAYON_ARGS", ""))
-if os.environ.get("CODER_MODEL", "").strip().lower() not in ("", "off"):
-    MODELS["coder"] = (os.environ["CODER_MODEL"].strip(), os.environ.get("CODER_ARGS", ""))
-if os.environ.get("CODER2_MODEL", "").strip().lower() not in ("", "off"):
-    MODELS["coder2"] = (os.environ["CODER2_MODEL"].strip(), os.environ.get("CODER2_ARGS", ""))
-if os.environ.get("CODER3_MODEL", "").strip().lower() not in ("", "off"):
-    MODELS["coder3"] = (os.environ["CODER3_MODEL"].strip(), os.environ.get("CODER3_ARGS", ""))
-IDLE = int(os.environ.get("BAYON_IDLE", "600") or 600)
+for slot in ("bayon", "coder", "coder2", "coder3"):
+    model = os.environ.get(f"{slot.upper()}_MODEL", "").strip()
+    if model.lower() not in ("", "off"):
+        MODELS[slot] = (model, os.environ.get(f"{slot.upper()}_ARGS", ""))
+IDLE = max(1, int(os.environ.get("BAYON_IDLE", "600") or 600))
+LOAD_TIMEOUT = max(1, float(os.environ.get("MODEL_LOAD_TIMEOUT", "1800")))
+WAIT_TIMEOUT = max(1, float(os.environ.get("MODEL_WAIT_TIMEOUT", "90")))
+FAILURE_COOLDOWN = 30
 
-state = {"name": None, "proc": None, "active": 0, "last": time.time()}
+state = {"name": None, "proc": None, "active": 0, "last": time.monotonic(),
+         "status": "starting", "started": None, "error": "", "failed_at": 0,
+         "logs": collections.deque(maxlen=30)}
 cond = threading.Condition()
+waiting = collections.Counter()
+output_lock = threading.Lock()
+
+
+class ModelUnavailable(RuntimeError):
+    def __init__(self, message, code="model_load_failed"):
+        super().__init__(message)
+        self.code = code
+
+
+def clean(value):
+    text = str(value)
+    for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "VIRGO_API_KEY"):
+        secret = os.environ.get(key)
+        if secret:
+            text = text.replace(secret, "[redacted]")
+    return text
+
+
+def emit(line):
+    with output_lock:
+        print(line, flush=True)
 
 
 def log(*parts):
-    print("[router]", *parts, flush=True)
+    emit("[router] " + " ".join(clean(p) for p in parts))
 
 
 def healthy():
@@ -52,70 +69,136 @@ def healthy():
         return False
 
 
-def stop():
-    proc = state["proc"]
+def terminate(proc):
     if proc and proc.poll() is None:
         proc.terminate()
         try:
-            proc.wait(60)
+            proc.wait(10)
         except subprocess.TimeoutExpired:
             proc.kill()
-            proc.wait()
-    state["proc"], state["name"] = None, None
+            proc.wait(10)
 
 
-def start(name):
-    """Stops the running model and starts `name`; returns when it answers (or raises)."""
-    stop()
-    model, extra = MODELS[name]
-    args = [SERVER, "-hf", model, *shlex.split(extra), "--host", "127.0.0.1", "--port", str(INNER)]
-    log(f"loading {name}: {model}")
-    began = time.time()
-    state["proc"], state["name"] = subprocess.Popen(args), name
-    while not healthy():
-        if state["proc"].poll() is not None:
-            state["proc"], state["name"] = None, None
-            raise RuntimeError(f"{name} ({model}) didn't start: see the lines above")
-        time.sleep(1)
-    log(f"{name} ready in {time.time() - began:.0f} s")
+def capture_logs(proc, lines):
+    # Keep only startup logs for failure diagnostics; never retain inference prompts.
+    try:
+        for line in proc.stdout:
+            line = clean(line.rstrip())
+            emit(line)
+            with cond:
+                if state["proc"] is proc and state["status"] == "loading":
+                    lines.append(line[-1000:])
+    finally:
+        proc.stdout.close()
+
+
+def load_model(name, old):
+    proc = None
+    reader = None
+    try:
+        terminate(old)
+        model, extra = MODELS[name]
+        args = [SERVER, "-hf", model, *shlex.split(extra), "--host", "127.0.0.1", "--port", str(INNER)]
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors="replace", bufsize=1)
+        with cond:
+            state["proc"] = proc
+            lines = state["logs"]
+        reader = threading.Thread(target=capture_logs, args=(proc, lines), daemon=True)
+        reader.start()
+        next_notice = time.monotonic() + 30
+        while True:
+            if proc.poll() is not None:
+                raise RuntimeError(f"llama-server exited with code {proc.returncode}; inspect the startup log for download, CUDA or memory errors")
+            elapsed = time.monotonic() - state["started"]
+            if elapsed >= LOAD_TIMEOUT:
+                raise TimeoutError(f"model load exceeded {LOAD_TIMEOUT:g}s; check download connectivity, available RAM/VRAM and the GGUF selection")
+            if healthy():
+                with cond:
+                    state.update(status="ready", last=time.monotonic())
+                    cond.notify_all()
+                log(f"{name} ready in {elapsed:.0f}s")
+                return
+            if time.monotonic() >= next_notice:
+                log(f"still loading {name} ({elapsed:.0f}s); last output:", lines[-1] if lines else "no llama-server output yet")
+                next_notice = time.monotonic() + 30
+            time.sleep(0.25)
+    except Exception as err:
+        try:
+            terminate(proc)
+        except Exception as stop_error:
+            log("could not stop failed loader:", stop_error)
+        if reader:
+            reader.join(timeout=1)
+        with cond:
+            state.update(status="failed", error=clean(f"{name}: {err}"), failed_at=time.monotonic())
+            cond.notify_all()
+        log("load failed:", state["error"])
+
+
+def begin_load(name):
+    """Called with cond held, only when no inference or other load is active."""
+    old = state["proc"]
+    state.update(name=name, proc=None, status="loading", started=time.monotonic(),
+                 error="", logs=collections.deque(maxlen=30))
+    log(f"loading {name}: {MODELS[name][0]}")
+    threading.Thread(target=load_model, args=(name, old), daemon=True).start()
 
 
 def acquire(name):
-    """Waits until `name` is the loaded model (switching when nothing else is answering), then holds it."""
+    deadline = time.monotonic() + WAIT_TIMEOUT
     with cond:
-        while state["name"] != name or not state["proc"] or state["proc"].poll() is not None:
-            if state["active"] == 0:
-                start(name)
-                break
-            cond.wait()
-        state["active"] += 1
-        state["last"] = time.time()
+        waiting[name] += 1
+        try:
+            while True:
+                proc = state["proc"]
+                if state["status"] == "ready" and proc and proc.poll() is not None:
+                    state.update(status="failed", error=f"{state['name']}: llama-server exited with code {proc.returncode}", failed_at=time.monotonic())
+                    cond.notify_all()
+                if state["name"] == name:
+                    if state["status"] == "ready":
+                        state["active"] += 1
+                        state["last"] = time.monotonic()
+                        return
+                    if state["status"] == "failed" and time.monotonic() - state["failed_at"] < FAILURE_COOLDOWN:
+                        raise ModelUnavailable(state["error"])
+                # Give waiters for the just-loaded model a turn before another model
+                # replaces it. The loader itself never holds this condition lock.
+                current_waiters = waiting.get(state["name"], 0) if state["name"] != name else 0
+                if state["active"] == 0 and state["status"] != "loading" and not (state["status"] == "ready" and current_waiters):
+                    begin_load(name)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    if state["name"] == name and state["status"] == "loading":
+                        raise ModelUnavailable(f"{name} is still loading. Background loading continues; check /router and retry when ready.", "model_loading")
+                    raise ModelUnavailable(f"{name} is queued behind {state['name'] or 'another model'}. The GPU is busy; retry after the current load or request finishes.", "model_busy")
+                cond.wait(min(remaining, 1))
+        finally:
+            waiting[name] -= 1
+            if not waiting[name]:
+                del waiting[name]
+            cond.notify_all()
 
 
 def release():
     with cond:
         state["active"] -= 1
-        state["last"] = time.time()
+        state["last"] = time.monotonic()
         cond.notify_all()
 
 
 def back_to_angkor():
-    """Bayon or the coder model unused for a while: load Angkor-2.0 again (fast chat and voice)."""
     while True:
         time.sleep(30)
         with cond:
-            if state["name"] not in (None, "angkor") and state["active"] == 0 and time.time() - state["last"] > IDLE:
-                log(f"{state['name']} idle for {IDLE} s: back to Angkor")
-                try:
-                    start("angkor")
-                except Exception as err:
-                    log("couldn't load Angkor:", err)
+            if state["status"] == "ready" and state["name"] != "angkor" and not state["active"] and not waiting and time.monotonic() - state["last"] > IDLE:
+                begin_load("angkor")
 
 
 def which(body):
     try:
         asked = str(json.loads(body or b"{}").get("model") or "").lower()
-    except ValueError:
+    except (ValueError, AttributeError):
         asked = ""
     for slot in ("coder3", "coder2"):
         if slot in asked and slot in MODELS:
@@ -125,66 +208,109 @@ def which(body):
     return "bayon" if "bayon" in asked and "bayon" in MODELS else "angkor"
 
 
+def snapshot():
+    with cond:
+        proc = state["proc"]
+        status = state["status"]
+        error = state["error"]
+        name = state["name"]
+        if status == "ready" and proc and proc.poll() is not None:
+            status, error = "failed", f"llama-server exited with code {proc.returncode}"
+        result = {"selected": name, "loaded": None, "status": status, "ready": False,
+                  "models": list(MODELS), "active": state["active"], "waiting": sum(waiting.values()),
+                  "loading_seconds": round(time.monotonic() - state["started"], 1) if status == "loading" else 0,
+                  "load_timeout_seconds": LOAD_TIMEOUT, "pid": proc.pid if proc else None,
+                  "exit_code": proc.poll() if proc else None, "error": error,
+                  "last_output": list(state["logs"])[-10:] if status in ("loading", "failed") else []}
+    if status == "ready" and proc and healthy():
+        # A model switch may have started during the health request.
+        with cond:
+            if state["proc"] is proc and state["status"] == "ready":
+                result.update(loaded=name, ready=True)
+    if status == "ready" and not result["ready"]:
+        result["status"] = "unavailable"
+    return result
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.0"  # one request per connection, the body ends when it closes: streams pass through
+    protocol_version = "HTTP/1.0"
 
     def log_message(self, *args):
         pass
 
+    def send_json(self, status, value, retry=False):
+        body = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        if retry:
+            self.send_header("retry-after", "30")
+        self.end_headers()
+        self.wfile.write(body)
+
     def _forward(self, method, body=None):
         conn = http.client.HTTPConnection("127.0.0.1", INNER, timeout=3600)
-        headers = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "content-length", "connection")}
-        if body is not None:
-            headers["Content-Length"] = str(len(body))
-        conn.request(method, self.path, body=body, headers=headers)
-        res = conn.getresponse()
-        self.send_response(res.status)
-        for k, v in res.getheaders():
-            if k.lower() not in ("transfer-encoding", "connection", "content-length", "keep-alive"):
-                self.send_header(k, v)
-        self.end_headers()
-        while True:
-            chunk = res.read1(65536)
-            if not chunk:
-                break
-            self.wfile.write(chunk)
-            self.wfile.flush()
-        conn.close()
+        self.forward_started = False
+        try:
+            headers = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "content-length", "connection")}
+            if body is not None:
+                headers["Content-Length"] = str(len(body))
+            conn.request(method, self.path, body=body, headers=headers)
+            res = conn.getresponse()
+            self.forward_started = True
+            self.send_response(res.status)
+            for k, v in res.getheaders():
+                if k.lower() not in ("transfer-encoding", "connection", "content-length", "keep-alive"):
+                    self.send_header(k, v)
+            self.end_headers()
+            while True:
+                chunk = res.read1(65536)
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                self.wfile.flush()
+        finally:
+            conn.close()
 
     def do_GET(self):
-        if self.path.startswith("/health") and not healthy():
-            self.send_response(503)
-            self.end_headers()
-            self.wfile.write(json.dumps({"status": "loading", "model": state["name"]}).encode())
+        if self.path.startswith("/live"):
+            self.send_json(200, {"status": "ok"})
             return
-        if self.path.startswith("/router"):
-            body = json.dumps({"loaded": state["name"], "models": list(MODELS), "active": state["active"]}).encode()
-            self.send_response(200)
-            self.send_header("content-type", "application/json")
-            self.end_headers()
-            self.wfile.write(body)
+        if self.path.startswith(("/health", "/router")):
+            info = snapshot()
+            self.send_json(200 if self.path.startswith("/router") or info["ready"] else 503, info)
             return
         try:
             self._forward("GET")
         except Exception as err:
-            self.send_error(502, str(err)[:200])
+            if getattr(self, "forward_started", False):
+                log("upstream stream failed:", err)
+                self.close_connection = True
+            else:
+                self.send_json(502, {"error": {"message": clean(err)}})
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("content-length") or 0))
         name = which(body)
+        log(f"received {self.command} {self.path}; selected={name}")
         try:
             acquire(name)
-        except Exception as err:
-            self.send_error(503, str(err)[:200])
+        except ModelUnavailable as err:
+            self.send_json(503, {"error": {"code": err.code, "message": str(err)}}, retry=True)
             return
         try:
+            log(f"forwarding to ready model {name}")
             self._forward("POST", body)
         except (BrokenPipeError, ConnectionResetError):
-            pass  # the caller went away
+            pass
         except Exception as err:
+            if getattr(self, "forward_started", False):
+                log("upstream stream failed:", err)
+                self.close_connection = True
+                return
             try:
-                self.send_error(502, str(err)[:200])
-            except Exception:
+                self.send_json(502, {"error": {"message": clean(err)}})
+            except (BrokenPipeError, ConnectionResetError):
                 pass
         finally:
             release()
@@ -193,13 +319,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
 def main():
     if not MODELS["angkor"][0]:
         raise SystemExit("ANGKOR_MODEL isn't set")
-    log("models:", ", ".join(f"{k}={v[0]}" for k, v in MODELS.items()), f"(Bayon back to Angkor after {IDLE} s idle)")
-    with cond:
-        start("angkor")
-    threading.Thread(target=back_to_angkor, daemon=True).start()
-    server = http.server.ThreadingHTTPServer(("0.0.0.0", 8080), Handler)
+    server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     server.daemon_threads = True
-    server.serve_forever()
+    log(f"listening on :{PORT}; models:", ", ".join(MODELS))
+    with cond:
+        begin_load("angkor")
+    threading.Thread(target=back_to_angkor, daemon=True).start()
+    try:
+        server.serve_forever()
+    finally:
+        with cond:
+            proc = state["proc"]
+        terminate(proc)
+        server.server_close()
 
 
 if __name__ == "__main__":

@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""CPU-only subprocess fixture for router regression tests; no weights or network downloads."""
+import argparse
+import http.server
+import json
+import sys
+import time
+
+parser = argparse.ArgumentParser()
+parser.add_argument("-hf", dest="model")
+parser.add_argument("--port", type=int)
+parser.add_argument("--host")
+args, _ = parser.parse_known_args()
+print(f"fake initializing {args.model}", flush=True)
+if args.model == "crash":
+    print("fake cannot allocate model memory", flush=True)
+    sys.exit(7)
+if args.model == "hang":
+    while True:
+        time.sleep(10)
+if args.model.startswith("slow"):
+    time.sleep(float(args.model.split(":")[1]))
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        body = b'{"status":"ok"}'
+        self.send_response(200)
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        time.sleep(0.15)
+        data = {"choices": [{"message": {"role": "assistant", "content": body.get("model", "angkor")}}]}
+        payload = json.dumps(data).encode()
+        if body.get("stream"):
+            payload = b"data: " + payload + b"\n\ndata: [DONE]\n\n"
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream" if body.get("stream") else "application/json")
+        self.send_header("content-length", str(len(payload)))
+        self.end_headers()
+        self.wfile.write(payload)
+
+
+http.server.ThreadingHTTPServer((args.host, args.port), Handler).serve_forever()

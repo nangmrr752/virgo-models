@@ -268,6 +268,7 @@ def chat_completions(body: dict = Body(...)):
                      else "coder2" if "coder2" in wanted and llama_coder2()
                      else "coder" if "coder" in wanted and "coder2" not in wanted and "coder3" not in wanted and llama_coder()
                      else "bayon" if "bayon" in wanted and llama_bayon() else "angkor")
+    print(f"[coder] received /v1/chat/completions; selected={body['model']}", flush=True)
     body["max_tokens"] = max(1, min(int(body.get("max_tokens") or 1024), 4096))
     # No thinking first unless asked: Gemma 4 can spend the whole budget thinking (see llama_chat.py).
     body.setdefault("chat_template_kwargs", {"enable_thinking": os.environ.get("VIRGO_LLAMA_THINK") == "1"})
@@ -276,7 +277,8 @@ def chat_completions(body: dict = Body(...)):
     try:
         res = urllib.request.urlopen(req, timeout=600)  # Bayon-2.0's first answer waits for it to load
     except urllib.error.HTTPError as err:
-        return Response(err.read(), status_code=err.code, media_type="application/json")
+        headers = {"retry-after": err.headers["retry-after"]} if err.headers.get("retry-after") else {}
+        return Response(err.read(), status_code=err.code, media_type="application/json", headers=headers)
     except OSError as err:
         raise HTTPException(502, f"llama.cpp isn't answering: {err}")
     if body.get("stream"):

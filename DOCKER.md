@@ -42,3 +42,45 @@ everything is kept in `/opt/virgo/docker`.
 - On one 24 GB GPU it serves Angkor, hearing and voice. For Bayon (smarter) instead, add `VIRGO_MAIN=bayon` to `.env`
   and run `docker compose up -d`: the website then offers Bayon in chat and live voice. Both together need a
   second GPU or 40 GB+.
+
+## GPU model readiness and stalled Coder requests
+
+The router now listens on port 8080 while the initial model loads. Its endpoints have separate meanings:
+
+- `/live` checks that the router is answering; it does not require a loaded model.
+- `/health` returns 200 only for a ready model, otherwise 503 with JSON status.
+- `/router` returns 200 with diagnostic JSON. `selected` is the requested slot; `loaded` is null until readiness succeeds. `status`, `loading_seconds`, `exit_code`, `error`, and `last_output` explain loading or failure. `active: 0` alone does not establish readiness.
+
+Model loading happens in a background thread. Requests wait at most `VIRGO_LLAMA_WAIT_TIMEOUT` seconds (default 90) before returning a retryable JSON 503. A load already in progress continues after its request returns; a request queued behind another model must be retried. `VIRGO_LLAMA_LOAD_TIMEOUT` (default 1800 seconds) includes first-time downloads and stops a loader that never becomes ready. Startup progress is logged every 30 seconds. A failed model has a 30-second retry cooldown, so repeated requests do not continuously restart it. Other configured models can still be requested after a failure.
+
+Update an existing GPU deployment from the model-server repository. Keep your existing `.env` and model-cache volumes:
+
+```bash
+cd /opt/virgo/virgo-models
+git pull --ff-only
+docker compose up -d --build --force-recreate virgo llama
+```
+
+Run the diagnostic command without heredocs or manually copying API keys:
+
+```bash
+docker compose exec -T virgo python /virgo/serve/check_gpu.py
+```
+
+For a real inference test through Virgo's authenticated API, explicitly select the coding model. This can switch the loaded model and download its weights on first use:
+
+```bash
+docker compose exec -T virgo python /virgo/serve/check_gpu.py --inference --model virgo-coder
+# Or use --model virgo-coder2 / --model virgo-coder3.
+docker compose logs --tail=100 -f virgo llama
+```
+
+The diagnostic reads `VIRGO_API_KEY` inside the container. A 503 while loading is not successful inference: wait for `status: ready` and `loaded: coder`, then retry the task or inference check. A failed status includes the loader exit code and recent startup output. A 503 after the loading deadline cannot establish whether the machine has enough RAM/VRAM or whether a download is stalled; inspect those diagnostics and the host's `free -h` / `nvidia-smi` output. Increasing the timeout only allows more time; it does not fix insufficient memory or broken download access.
+
+Logs now distinguish `[coder] received /v1/chat/completions`, `[router] received POST ...`, and `[router] forwarding to ready model ...`. These establish how far a request travelled without logging its prompt or authorization header. API 503 responses preserve the router's `Retry-After` header. `/v1/models` remains a catalog and does not establish inference readiness.
+
+CPU-only regression tests use local HTTP servers and a tiny subprocess fixture. No CUDA, GPU model download, or paid provider is needed:
+
+```bash
+python3 -m unittest discover -s tests -v
+```
