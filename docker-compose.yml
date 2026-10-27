@@ -63,6 +63,10 @@ services:
       # VIRGO_CODER2_ARGS can name the exact file (--hf-file …). See .env.example.
       CODER2_MODEL: ${VIRGO_CODER2_MODEL:-}
       CODER2_ARGS: -c ${VIRGO_CODER2_CTX:-32768} --jinja --no-mmproj ${VIRGO_CODER2_ARGS:-}
+      # An optional third coding model (off unless VIRGO_CODER3_MODEL is set), e.g. gpt-oss-120b: its experts
+      # stay in RAM (--n-cpu-moe), so it needs ~64 GB+ of system RAM next to the 24 GB GPU.
+      CODER3_MODEL: ${VIRGO_CODER3_MODEL:-}
+      CODER3_ARGS: -c ${VIRGO_CODER3_CTX:-32768} --jinja ${VIRGO_CODER3_ARGS:-}
     # Start after Virgo has loaded its voice and ears, so they always get their GPU memory first.
     depends_on:
       virgo: { condition: service_healthy }

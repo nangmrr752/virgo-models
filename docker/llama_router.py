@@ -4,6 +4,7 @@
   Bayon-2.0  (Gemma 4 31B) loads when a request asks for it ("model": "bayon").
   Coder      (CODER_MODEL, e.g. Qwen3.6-35B-A3B) loads when Virgo Coder asks for it ("model": "coder").
   Coder 2    (CODER2_MODEL, optional) a second coding model, loaded for "model": "coder2".
+  Coder 3    (CODER3_MODEL, optional) a third, e.g. gpt-oss-120b with its experts in RAM, for "coder3".
 After BAYON_IDLE seconds without questions for the other model (default 600), Angkor-2.0 comes back so
 voice is fast again.
 
@@ -31,6 +32,8 @@ if os.environ.get("CODER_MODEL", "").strip().lower() not in ("", "off"):
     MODELS["coder"] = (os.environ["CODER_MODEL"].strip(), os.environ.get("CODER_ARGS", ""))
 if os.environ.get("CODER2_MODEL", "").strip().lower() not in ("", "off"):
     MODELS["coder2"] = (os.environ["CODER2_MODEL"].strip(), os.environ.get("CODER2_ARGS", ""))
+if os.environ.get("CODER3_MODEL", "").strip().lower() not in ("", "off"):
+    MODELS["coder3"] = (os.environ["CODER3_MODEL"].strip(), os.environ.get("CODER3_ARGS", ""))
 IDLE = int(os.environ.get("BAYON_IDLE", "600") or 600)
 
 state = {"name": None, "proc": None, "active": 0, "last": time.time()}
@@ -114,9 +117,10 @@ def which(body):
         asked = str(json.loads(body or b"{}").get("model") or "").lower()
     except ValueError:
         asked = ""
-    if "coder2" in asked and "coder2" in MODELS:
-        return "coder2"
-    if "coder" in asked and "coder2" not in asked and "coder" in MODELS:
+    for slot in ("coder3", "coder2"):
+        if slot in asked and slot in MODELS:
+            return slot
+    if "coder" in asked and "coder2" not in asked and "coder3" not in asked and "coder" in MODELS:
         return "coder"
     return "bayon" if "bayon" in asked and "bayon" in MODELS else "angkor"
 
