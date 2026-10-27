@@ -62,6 +62,12 @@ def llama_coder():
 
 CODER_ID = "virgo-coder"
 CODER2_ID = "virgo-coder2"
+CODER3_ID = "virgo-coder3"
+
+
+def llama_coder3():
+    """An optional third coding model (VIRGO_CODER3_MODEL set and not "off"), e.g. gpt-oss-120b."""
+    return bool(os.environ.get("VIRGO_LLAMA_URL", "").strip()) and os.environ.get("VIRGO_CODER3_MODEL", "").strip().lower() not in ("", "off")
 
 
 def llama_coder2():
@@ -216,6 +222,8 @@ def models():
     coder = [{"id": CODER_ID, "name": os.environ.get("VIRGO_CODER_NAME", "").strip() or "Qwen3.6 Coder 35B"}] if llama_coder() else []
     if llama_coder2():
         coder.append({"id": CODER2_ID, "name": os.environ.get("VIRGO_CODER2_NAME", "").strip() or "Coder 2"})
+    if llama_coder3():
+        coder.append({"id": CODER3_ID, "name": os.environ.get("VIRGO_CODER3_NAME", "").strip() or "Coder 3"})
     return {**info, "chat_models": ids, "chat_names": names, "tool_models": tools, "coder_models": coder} if isinstance(info, dict) else info
 
 
@@ -256,8 +264,9 @@ def chat_completions(body: dict = Body(...)):
     if not isinstance(body.get("messages"), list) or not body["messages"]:
         raise HTTPException(400, "No messages.")
     wanted = str(body.get("model") or "").lower()
-    body["model"] = ("coder2" if "coder2" in wanted and llama_coder2()
-                     else "coder" if "coder" in wanted and "coder2" not in wanted and llama_coder()
+    body["model"] = ("coder3" if "coder3" in wanted and llama_coder3()
+                     else "coder2" if "coder2" in wanted and llama_coder2()
+                     else "coder" if "coder" in wanted and "coder2" not in wanted and "coder3" not in wanted and llama_coder()
                      else "bayon" if "bayon" in wanted and llama_bayon() else "angkor")
     body["max_tokens"] = max(1, min(int(body.get("max_tokens") or 1024), 4096))
     # No thinking first unless asked: Gemma 4 can spend the whole budget thinking (see llama_chat.py).
