@@ -6,7 +6,16 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg espeak-n
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /virgo
 COPY requirements-serve.txt requirements-train.txt ./
-RUN pip install --no-cache-dir -r requirements-serve.txt uv && pip uninstall -y -q torchao 2>/dev/null || true
+# transformers<5: transformers 5 needs PyTorch 2.6+ and quietly turns itself off on this image's 2.5.1, so speech-
+# to-text ("PyTorch should be installed") and the Kokoro English voice (it uses transformers too) both stop working.
+# The constraint file keeps the image's own PyTorch (2.5.1 for CUDA 12.1). Without it, a requirement that wants a
+# newer torch pulls the newest build from PyPI, which needs a newer NVIDIA driver: on driver 535 (CUDA 12.2)
+# the GPU then disappears ("driver too old", "No NVIDIA GPU found").
+RUN python -c "import importlib.metadata as m; [print(f'{p}=={m.version(p)}') for p in ('torch', 'torchvision', 'torchaudio') if any(d.metadata['Name'] == p for d in m.distributions())]" > /tmp/torch-pin.txt \
+    && cat /tmp/torch-pin.txt \
+    && pip install --no-cache-dir -c /tmp/torch-pin.txt -r requirements-serve.txt "transformers>=4.50,<5" uv \
+    && python -c "import torch, transformers.utils as u; print('torch', torch.__version__, 'cuda', torch.version.cuda); assert u.is_torch_available()" \
+    && (pip uninstall -y -q torchao 2>/dev/null || true)
 COPY . .
 ENV WORKSPACE=/workspace HF_HOME=/workspace/hf-cache PIP_CACHE_DIR=/workspace/pip-cache UV_CACHE_DIR=/workspace/uv-cache \
     VIRGO_TUNNEL=external PYTHONUNBUFFERED=1
