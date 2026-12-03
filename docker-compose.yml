@@ -75,8 +75,10 @@ services:
       DOCKER_HUB_USERNAME: ${DOCKER_HUB_USERNAME:-}
       DOCKER_HUB_TOKEN: ${DOCKER_HUB_TOKEN:-}
     # Start after Virgo has loaded its voice and ears, so they always get their GPU memory first.
+    # restart: true also restarts this service when Compose rebuilds or restarts Virgo; otherwise the model
+    # keeps its GPU memory and the new Virgo runs out ("CUDA out of memory" for hearing and voices).
     depends_on:
-      virgo: { condition: service_healthy }
+      virgo: { condition: service_healthy, restart: true }
     # Newer llama.cpp keeps -hf downloads in the Hugging Face cache: the machine's own (the same as training's),
     # so the ~16 GB model survives a rebuild instead of downloading again. Docker Hub models are kept in
     # ${VIRGO_LLAMA_CACHE}/docker (put it on a disk big enough for the models you turn on).
