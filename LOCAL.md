@@ -38,7 +38,10 @@ Leave tmux with **Ctrl+B, D**; come back with `tmux attach`. Watch the GPU: `wat
 A 24 GB GPU runs the whole server (chat 12B, hearing, voice) at your own address:
 ```bash
 source /opt/virgo-models/env.sh
-export HF_TOKEN=... CF_TUNNEL_TOKEN=... VIRGO_API_KEY=...
+read -rsp 'Hugging Face token: ' HF_TOKEN; printf '\n'
+read -rsp 'Cloudflare Tunnel token: ' CF_TUNNEL_TOKEN; printf '\n'
+read -rsp 'Virgo API key: ' VIRGO_API_KEY; printf '\n'
+export HF_TOKEN CF_TUNNEL_TOKEN VIRGO_API_KEY
 bash scripts/start_server.sh
 ```
 Stop any Kaggle/Colab/RunPod server first (they share the tunnel). Virgo is online while this machine is.

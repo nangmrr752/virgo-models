@@ -5,3 +5,13 @@
 **/__pycache__
 chat/data_bayon
 env.sh
+
+.env.*
+!.env.example
+!.env.coder.example
+kaggle.json
+service-account.json
+*.pem
+*.key
+*.p12
+*.pfx

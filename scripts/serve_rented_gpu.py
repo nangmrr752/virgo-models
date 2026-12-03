@@ -214,7 +214,7 @@ for _ in range(600):
     time.sleep(2)
     try:
         urllib.request.urlopen("http://localhost:8000/v1/models", timeout=5)
-        print("✅ Virgo server is live at your Cloudflare address (e.g. https://virgo.camksn.com)")
+        print("✅ Virgo server is live at the hostname configured for your Cloudflare tunnel")
         print("   Models:", os.environ["VIRGO_CHAT_MODELS"].replace(ROOT + "/", ""))
         break
     except Exception:

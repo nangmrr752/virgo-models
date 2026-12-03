@@ -22,7 +22,7 @@ What the server says about itself (GET /v1/models) is in [`virgo.json`](virgo.js
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/nangmrr752/virgo-models/blob/main/chat/train_colab.ipynb)
 
-Open the link → **Runtime → Change runtime type → T4 GPU** → **Runtime → Run all** → paste your Hugging Face token. Free, about 30–60 minutes.
+Open the link → **Runtime → Change runtime type → T4 GPU** → **Runtime → Run all**. Add `HF_TOKEN` through Colab Secrets or enter it in the notebook's hidden prompt. Free, about 30–60 minutes.
 
 **Smarter Virgo (12B):** open [`chat/train_kaggle.ipynb`](chat/train_kaggle.ipynb) on Kaggle and **Save & Run All**. It trains Virgo on Gemma 3 12B in 4 bits on a free T4 (about 2–4 hours) and saves `Virgo-1.0-Angkor-12B`. The server notebooks then use it automatically, and the 4B stays as a backup. Accept [google/gemma-3-12b-it](https://huggingface.co/google/gemma-3-12b-it)'s license first. It answers better, but writes about half as fast as 4B on a T4.
 
@@ -56,7 +56,7 @@ Cloud accounts get $300 of free credit.
 - **Make Virgo smarter with more data:** [`chat/distill_vertex.ipynb`](chat/distill_vertex.ipynb): Gemma 3 27B
   writes and checks ~3,000 new Khmer/English examples (≈ 3–6 h); the training notebooks use them
   automatically. (Gemma's outputs are allowed for this; Gemini's are not.)
-- **Run the server** (12B chat + hearing + Virgo's voice on one GPU, at virgo.camksn.com):
+- **Run the server** (12B chat + hearing + Virgo's voice on one GPU, at virgo.example.com):
   [`serve/serve_vertex.ipynb`](serve/serve_vertex.ipynb), ≈ $0.85–1/hour while it runs.
 
 Each notebook's first cell lists the one-time setup: GPU quota, a runtime template
@@ -65,18 +65,18 @@ don't need it.
 
 ## Run Virgo for the website (chat + real-time voice)
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/nangmrr752/virgo-models/blob/main/serve/serve_colab.ipynb) — a free **test** server: it runs your trained Virgo-1.0-Angkor on Colab and prints `VIRGO_API_URL` and `VIRGO_API_KEY` for the Worker's secrets.
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/nangmrr752/virgo-models/blob/main/serve/serve_colab.ipynb) — a free **test** server: it runs your trained Virgo-1.0-Angkor on Colab and prints the server URL for the Worker's `VIRGO_API_URL`. Set the same `VIRGO_API_KEY` in notebook secrets and Cloudflare Worker secrets.
 
 Colab's free GPU limit reached? Use **Kaggle** instead (free T4, about 30 GPU hours a week): open [`serve/serve_kaggle.ipynb`](serve/serve_kaggle.ipynb) on Kaggle (**Create → New notebook → File → Import notebook → GitHub**, or upload the file). It needs phone verification and an `HF_TOKEN` secret (**Add-ons → Secrets**); the steps are at the top of the notebook.
 
-**A fixed address (e.g. `https://virgo.camksn.com`) instead of a new one each run:**
-1. In Cloudflare, create a free tunnel: **Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared**. Give it the public hostname `virgo.camksn.com` → HTTP `localhost:8000`.
-2. Add two notebook secrets:
+**A fixed address (e.g. `https://virgo.example.com`) instead of a new one each run:**
+1. In Cloudflare, create a free tunnel: **Zero Trust → Networks → Tunnels → Create a tunnel → Cloudflared**. Give it the public hostname `virgo.example.com` → HTTP `localhost:8000`.
+2. Set `VIRGO_HOST` in the notebook to your tunnel's HTTPS hostname, then add two notebook secrets:
    - `CF_TUNNEL_TOKEN`: the tunnel's token.
-   - `VIRGO_API_KEY`: a long password you choose.
-3. Set the Worker secrets once: `VIRGO_API_URL=https://virgo.camksn.com` and the same `VIRGO_API_KEY`.
+   - `VIRGO_API_KEY`: a long random API key you generate and store privately.
+3. Set the Worker secrets once: `VIRGO_API_URL=https://virgo.example.com` and the same `VIRGO_API_KEY`.
 
-After that, running the notebook is all it takes. Without those secrets, the notebooks use a random `trycloudflare.com` address, as before.
+After that, running the notebook is all it takes. Without a tunnel token, the notebooks use a temporary `trycloudflare.com` address. Both modes require `VIRGO_API_KEY`. Store tokens only in your provider's secret manager or an ignored local environment file. Clear notebook outputs before committing.
 
 For a permanent server on a rented GPU, see **[RUNPOD.md](RUNPOD.md)**: one start command runs everything
 (models, voice, your Cloudflare address) and restarts the server if it stops. By hand:

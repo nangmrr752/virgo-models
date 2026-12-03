@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Starts the Virgo server on a rented GPU (RunPod or any Linux machine with an NVIDIA GPU), at your own
-# address (Cloudflare Tunnel, e.g. virgo.camksn.com). See RUNPOD.md.
+# address (Cloudflare Tunnel, e.g. virgo.example.com). See RUNPOD.md.
 #
 # Needs these environment variables (RunPod: Edit Pod → Environment Variables, or secrets):
 #   HF_TOKEN          Hugging Face token (read access to your Virgo models)
-#   CF_TUNNEL_TOKEN   your Cloudflare Tunnel token (the tunnel that serves virgo.camksn.com)
-#   VIRGO_API_KEY     the password the website uses (same as now)
+#   CF_TUNNEL_TOKEN   your Cloudflare Tunnel token (the tunnel that serves virgo.example.com)
+#   VIRGO_API_KEY     the API key stored in your website's Worker secrets
 # Optional: HF_MODEL (which Virgo chat model), SERVE_BAYON=0, USE_VIRGO_VOICE=0.
 #
 # Everything big (models, Python environments) is kept in $WORKSPACE (default /workspace, RunPod's

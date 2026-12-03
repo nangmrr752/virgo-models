@@ -18,3 +18,13 @@ env.sh
 chat/data/distilled_*.jsonl
 chat/dpo/
 chat/data_*/
+
+.env.*
+!.env.example
+!.env.coder.example
+kaggle.json
+service-account.json
+*.pem
+*.key
+*.p12
+*.pfx
