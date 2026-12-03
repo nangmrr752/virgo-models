@@ -1,0 +1,58 @@
+# Coding models only: Qwen 3.6, GLM-5.3, DeepSeek V4 Pro and Kimi K3, all pulled from Docker Hub's ai/ models.
+# Nothing from Hugging Face, and none of Virgo's chat, voice or hearing models. See CODER.md.
+#   cp .env.coder.example .env.coder && nano .env.coder
+#   docker compose -f docker-compose.coder.yml --env-file .env.coder up -d --build
+#   docker compose -f docker-compose.coder.yml --env-file .env.coder logs -f
+# OpenAI-compatible API at http://127.0.0.1:${CODER_PORT:-8090}/v1 (model "qwen3.6", "glm-5.3", "deepseek-v4-pro", "kimi-k3").
+name: virgo-coder
+services:
+  coder:
+    build:
+      context: docker
+      dockerfile: llama-cuda.Dockerfile
+      args: { CUDA: "${CODER_CUDA:-12.2.2}" }   # driver 535 → 12.2.2; driver 550+ → 12.4.1
+    image: virgo-llama:cuda12
+    restart: unless-stopped
+    # The same switcher as Virgo's llama service: one model on the GPU at a time, loaded when asked for; the
+    # default (Qwen 3.6) comes back after CODER_IDLE seconds without requests for another one.
+    entrypoint: ["python3", "/app/llama_router.py"]
+    environment:
+      # 1. Qwen 3.6 35B-A3B, 23 GB: fits a 24 GB GPU (the rest in RAM). The default, loaded at start.
+      CODER_MODEL: ${QWEN_MODEL:-docker:ai/qwen3.6:35B-A3B-UD-Q4_K_M}
+      CODER_ARGS: -c ${QWEN_CTX:-32768} --jinja --no-mmproj --reasoning-budget 0 ${QWEN_ARGS:-}
+      CODER_ALIASES: qwen3.6,qwen,virgo-coder
+      # 2-4. Off unless set in .env.coder: 217 GB to 850 GB, for servers with that much RAM + GPU memory.
+      CODER2_MODEL: ${GLM_MODEL:-}
+      CODER2_ARGS: -c ${GLM_CTX:-32768} --jinja --no-mmproj ${GLM_ARGS:-}
+      CODER2_ALIASES: glm-5.3,glm,virgo-coder2
+      CODER3_MODEL: ${DEEPSEEK_MODEL:-}
+      CODER3_ARGS: -c ${DEEPSEEK_CTX:-32768} --jinja --no-mmproj ${DEEPSEEK_ARGS:-}
+      CODER3_ALIASES: deepseek-v4-pro,deepseek,virgo-coder3
+      CODER4_MODEL: ${KIMI_MODEL:-}
+      CODER4_ARGS: -c ${KIMI_CTX:-32768} --jinja --no-mmproj ${KIMI_ARGS:-}
+      CODER4_ALIASES: kimi-k3,kimi,virgo-coder4
+      BAYON_IDLE: ${CODER_IDLE:-600}
+      MODEL_LOAD_TIMEOUT: ${CODER_LOAD_TIMEOUT:-7200}   # includes first downloads (hours for the big ones)
+      MODEL_WAIT_TIMEOUT: ${CODER_WAIT_TIMEOUT:-90}
+      ROUTER_API_KEY: ${CODER_API_KEY:-}                # required as "Authorization: Bearer …" when set
+      DOCKER_HUB_USERNAME: ${DOCKER_HUB_USERNAME:-}
+      DOCKER_HUB_TOKEN: ${DOCKER_HUB_TOKEN:-}
+    # Docker Hub models are kept in ${CODER_CACHE}/docker: the same folder as Virgo's llama service, so a model
+    # already pulled there isn't downloaded again. It needs free disk for every model you turn on.
+    volumes:
+      - ${CODER_CACHE:-/opt/virgo/llama-cache}:/root/.cache/llama.cpp
+    ports:
+      - "127.0.0.1:${CODER_PORT:-8090}:8080"   # only this machine (reach it from elsewhere through an SSH tunnel)
+    deploy:
+      resources:
+        reservations:
+          devices:
+            # Every GPU on the machine. To use particular ones, replace "count: all" with e.g. device_ids: ["1"].
+            # Don't share a GPU with Virgo's llama service: both would load a model into the same memory.
+            - { driver: nvidia, count: all, capabilities: [gpu] }
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 3600s   # the first Qwen download (23 GB) takes a while

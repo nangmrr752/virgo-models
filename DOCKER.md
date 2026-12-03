@@ -45,6 +45,9 @@ everything is kept in `/opt/virgo/docker`.
 
 ## Coding models from Docker Hub
 
+To run only the coding models, without Virgo's chat, voice and hearing models and nothing from Hugging Face,
+use the separate coding stack in [CODER.md](CODER.md).
+
 Virgo Coder's models come from Docker Hub's `ai/` models, not Hugging Face. In `.env`, a model written
 `docker:ai/<model>:<tag>` is pulled by the llama service itself: every part of a split model, each checked
 against its sha256 digest, and an interrupted download resumes on the next request. They are kept in
