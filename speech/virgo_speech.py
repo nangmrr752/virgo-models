@@ -113,6 +113,33 @@ def looping(text):
 HALLUCINATIONS = {"thank you for watching", "thanks for watching", "please like and subscribe"}
 
 
+def _tokenizer_for(repo):
+    """{"tokenizer": ...} for a speech model saved by transformers 5, else {} (the pipeline loads its own).
+    transformers 5 writes "extra_special_tokens" as a list; the transformers 4 in the GPU image expects a
+    dict and fails with "'list' object has no attribute 'keys'". Virgo's own models are trained on Colab,
+    which has transformers 5."""
+    try:
+        import json
+
+        if os.path.isdir(repo):
+            path = os.path.join(repo, "tokenizer_config.json")
+        else:
+            from huggingface_hub import hf_hub_download
+
+            path = hf_hub_download(repo, "tokenizer_config.json")
+        with open(path, encoding="utf-8") as f:
+            extra = json.load(f).get("extra_special_tokens")
+        if not isinstance(extra, list):
+            return {}
+        extra = [t.get("content") if isinstance(t, dict) else t for t in extra]
+        from transformers import AutoTokenizer
+
+        return {"tokenizer": AutoTokenizer.from_pretrained(repo, extra_special_tokens={}, additional_special_tokens=extra)}
+    except Exception as err:
+        print(f"Hearing: couldn't check {repo}'s tokenizer ({err!r}); loading it as it is")
+        return {}
+
+
 class VirgoSpeech:
     _runner_up = None  # Whisper's second guess for the last clip (set by _pick)
     def __init__(self, stt_model=None):
@@ -144,10 +171,12 @@ class VirgoSpeech:
         if general and self.general_model:
             if self._general is None:
                 print("Hearing: every language with", self.general_model, "+ Khmer with", self.stt_model)
-                self._general = pipeline("automatic-speech-recognition", model=self.general_model, device=DEVICE, torch_dtype=dtype)
+                self._general = pipeline("automatic-speech-recognition", model=self.general_model, device=DEVICE, torch_dtype=dtype,
+                                         **_tokenizer_for(self.general_model))
             return self._general
         if self._stt is None:
-            self._stt = pipeline("automatic-speech-recognition", model=self.stt_model, device=DEVICE, torch_dtype=dtype)
+            self._stt = pipeline("automatic-speech-recognition", model=self.stt_model, device=DEVICE, torch_dtype=dtype,
+                                 **_tokenizer_for(self.stt_model))
         return self._stt
 
     def stt(self, audio, language=None):

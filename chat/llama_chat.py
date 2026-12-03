@@ -5,6 +5,8 @@ live voice don't change; the server is set with VIRGO_LLAMA_URL (serve/app.py)."
 import json
 import os
 import re
+import time
+import urllib.error
 import urllib.request
 
 from virgo_chat import turns
@@ -57,16 +59,36 @@ class LlamaChat:
         return urllib.request.Request(self.url + "/v1/chat/completions", data=body, method="POST",
                                       headers={"content-type": "application/json"})
 
+    def _open(self, body):
+        """Opens the request. While the switcher is still loading the model (Bayon-2.0 on demand, a coder
+        model) it answers 503 "model_loading" / "model_busy" after holding the request ~90 s: ask again
+        until self.timeout instead of failing the answer. A model that failed to load fails right away."""
+        deadline = time.monotonic() + self.timeout
+        while True:
+            try:
+                return urllib.request.urlopen(self._request(body), timeout=self.timeout)
+            except urllib.error.HTTPError as err:
+                if err.code != 503 or time.monotonic() > deadline:
+                    raise
+                try:
+                    code = json.loads(err.read() or b"{}").get("error", {}).get("code")
+                except (ValueError, AttributeError):
+                    code = None
+                if code not in ("model_loading", "model_busy"):
+                    raise
+                print(f"Virgo chat: {self.model or self.name} is still loading; waiting for it", flush=True)
+                time.sleep(2)
+
     def reply(self, history, max_new_tokens=512, temperature=0.7):
-        with urllib.request.urlopen(self._request(self._body(history, max_new_tokens, temperature)), timeout=self.timeout) as res:
+        with self._open(self._body(history, max_new_tokens, temperature)) as res:
             message = json.loads(res.read())["choices"][0]["message"]
         return THINKING.sub("", message.get("content") or "").strip()
 
     def stream(self, history, max_new_tokens=512, temperature=0.7, system=None):
         """Yields the reply piece by piece (server-sent events from llama-server); thinking is left out."""
-        req = self._request(self._body(history, max_new_tokens, temperature, system, stream=True))
+        body = self._body(history, max_new_tokens, temperature, system, stream=True)
         thinking = False
-        with urllib.request.urlopen(req, timeout=self.timeout) as res:
+        with self._open(body) as res:
             for raw in res:
                 line = raw.decode("utf-8", "replace").strip()
                 if not line.startswith("data:"):
