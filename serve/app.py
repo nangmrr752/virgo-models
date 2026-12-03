@@ -63,10 +63,16 @@ def llama_coder():
 CODER_ID = "virgo-coder"
 CODER2_ID = "virgo-coder2"
 CODER3_ID = "virgo-coder3"
+CODER4_ID = "virgo-coder4"
+
+
+def llama_coder4():
+    """An optional fourth coding model (VIRGO_CODER4_MODEL set and not "off"), e.g. Kimi K3 from Docker Hub."""
+    return bool(os.environ.get("VIRGO_LLAMA_URL", "").strip()) and os.environ.get("VIRGO_CODER4_MODEL", "").strip().lower() not in ("", "off")
 
 
 def llama_coder3():
-    """An optional third coding model (VIRGO_CODER3_MODEL set and not "off"), e.g. gpt-oss-120b."""
+    """An optional third coding model (VIRGO_CODER3_MODEL set and not "off"), e.g. DeepSeek V4 from Docker Hub."""
     return bool(os.environ.get("VIRGO_LLAMA_URL", "").strip()) and os.environ.get("VIRGO_CODER3_MODEL", "").strip().lower() not in ("", "off")
 
 
@@ -224,6 +230,8 @@ def models():
         coder.append({"id": CODER2_ID, "name": os.environ.get("VIRGO_CODER2_NAME", "").strip() or "Coder 2"})
     if llama_coder3():
         coder.append({"id": CODER3_ID, "name": os.environ.get("VIRGO_CODER3_NAME", "").strip() or "Coder 3"})
+    if llama_coder4():
+        coder.append({"id": CODER4_ID, "name": os.environ.get("VIRGO_CODER4_NAME", "").strip() or "Coder 4"})
     return {**info, "chat_models": ids, "chat_names": names, "tool_models": tools, "coder_models": coder} if isinstance(info, dict) else info
 
 
@@ -264,9 +272,10 @@ def chat_completions(body: dict = Body(...)):
     if not isinstance(body.get("messages"), list) or not body["messages"]:
         raise HTTPException(400, "No messages.")
     wanted = str(body.get("model") or "").lower()
-    body["model"] = ("coder3" if "coder3" in wanted and llama_coder3()
-                     else "coder2" if "coder2" in wanted and llama_coder2()
-                     else "coder" if "coder" in wanted and "coder2" not in wanted and "coder3" not in wanted and llama_coder()
+    # "virgo-coder4" before "virgo-coder" (it contains "coder" too); a coder that's off falls back to Angkor.
+    coders = (("coder4", llama_coder4), ("coder3", llama_coder3), ("coder2", llama_coder2), ("coder", llama_coder))
+    slot = next(((name, on) for name, on in coders if name in wanted), None)
+    body["model"] = ((slot[0] if slot[1]() else "angkor") if slot
                      else "bayon" if "bayon" in wanted and llama_bayon() else "angkor")
     print(f"[coder] received /v1/chat/completions; selected={body['model']}", flush=True)
     body["max_tokens"] = max(1, min(int(body.get("max_tokens") or 1024), 4096))
