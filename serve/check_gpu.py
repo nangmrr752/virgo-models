@@ -11,7 +11,7 @@ import urllib.request
 def main():
     parser = argparse.ArgumentParser(description="Check the GPU router without copying API keys into shell commands.")
     parser.add_argument("--inference", action="store_true", help="also send a real request (may switch/download a model)")
-    parser.add_argument("--model", choices=("virgo-coder", "virgo-coder2", "virgo-coder3"), default="virgo-coder")
+    parser.add_argument("--model", choices=("virgo-coder", "virgo-coder2", "virgo-coder3", "virgo-coder4"), default="virgo-coder")
     parser.add_argument("--api-url", default="http://127.0.0.1:8000")
     parser.add_argument("--router-url", default=os.environ.get("VIRGO_LLAMA_URL", "http://llama:8080"))
     args = parser.parse_args()

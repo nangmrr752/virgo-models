@@ -25,7 +25,7 @@ def free_port():
 
 
 class Router:
-    def __init__(self, angkor="ready", coder="ready", coder2="crash", coder3="hang", wait=1, timeout=3):
+    def __init__(self, angkor="ready", coder="ready", coder2="crash", coder3="hang", wait=1, timeout=3, extra=None):
         self.port = free_port()
         inner = free_port()
         while inner == self.port:
@@ -35,7 +35,8 @@ class Router:
         self.env = {**os.environ, "ANGKOR_MODEL": angkor, "CODER_MODEL": coder, "CODER2_MODEL": coder2,
                     "CODER3_MODEL": coder3, "LLAMA_SERVER": str(ROOT / "tests/fake_llama_server.py"),
                     "LLAMA_ROUTER_PORT": str(self.port), "LLAMA_INNER_PORT": str(inner),
-                    "MODEL_WAIT_TIMEOUT": str(wait), "MODEL_LOAD_TIMEOUT": str(timeout), "HF_TOKEN": "fixture-secret"}
+                    "MODEL_WAIT_TIMEOUT": str(wait), "MODEL_LOAD_TIMEOUT": str(timeout), "HF_TOKEN": "fixture-secret",
+                    **(extra or {})}
         self.proc = subprocess.Popen([sys.executable, "-u", str(ROOT / "docker/llama_router.py")],
                                      env=self.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      text=True, start_new_session=True)

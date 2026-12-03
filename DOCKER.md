@@ -43,6 +43,35 @@ everything is kept in `/opt/virgo/docker`.
   and run `docker compose up -d`: the website then offers Bayon in chat and live voice. Both together need a
   second GPU or 40 GB+.
 
+## Coding models from Docker Hub
+
+Virgo Coder's models come from Docker Hub's `ai/` models, not Hugging Face. In `.env`, a model written
+`docker:ai/<model>:<tag>` is pulled by the llama service itself: every part of a split model, each checked
+against its sha256 digest, and an interrupted download resumes on the next request. They are kept in
+`${VIRGO_LLAMA_CACHE:-/opt/virgo/llama-cache}/docker`. Names without `docker:` are still Hugging Face repos
+(Angkor-2.0 and Bayon-2.0 stay on Hugging Face).
+
+| Coder slot | Model | Docker Hub | Size | Fits the 24 GB GPU server? |
+|---|---|---|---|---|
+| `virgo-coder` (on by default) | Qwen 3.6 35B-A3B | `ai/qwen3.6:35B-A3B-UD-Q4_K_M` | 23 GB | Yes |
+| `virgo-coder2` | GLM-5.3 | `ai/glm-5.3:iq1_S` | 217 GB | No |
+| `virgo-coder3` | DeepSeek V4 Pro | `ai/deepseek-v4-pro:0813-q4_K_XL` | 850 GB | No |
+| `virgo-coder4` | Kimi K3 | `ai/kimi-k3:iq1_S` | 595 GB | No |
+
+Slots 2-4 are off until you set them (see `.env.example`). llama.cpp needs roughly a model's size in RAM + GPU
+memory, and that much free disk; the switcher refuses to start a download that the disk can't hold. Turn them on
+only on a server that big. Their first download can take hours: raise `VIRGO_LLAMA_LOAD_TIMEOUT` to cover it
+(a timed-out download resumes where it stopped on the next request).
+
+Docker Hub limits anonymous pulls per IP address. If the log says the rate limit was reached, add a free
+account's read-only access token to `.env` as `DOCKER_HUB_USERNAME` and `DOCKER_HUB_TOKEN`.
+
+To download a model ahead of time instead of on the first Coder request:
+
+```bash
+docker compose exec -T virgo python /virgo/serve/check_gpu.py --inference --model virgo-coder
+```
+
 ## GPU model readiness and stalled Coder requests
 
 The router now listens on port 8080 while the initial model loads. Its endpoints have separate meanings:
@@ -71,7 +100,7 @@ For a real inference test through Virgo's authenticated API, explicitly select t
 
 ```bash
 docker compose exec -T virgo python /virgo/serve/check_gpu.py --inference --model virgo-coder
-# Or use --model virgo-coder2 / --model virgo-coder3.
+# Or use --model virgo-coder2 / virgo-coder3 / virgo-coder4.
 docker compose logs --tail=100 -f virgo llama
 ```
 

@@ -8,9 +8,12 @@ import time
 
 parser = argparse.ArgumentParser()
 parser.add_argument("-hf", dest="model")
+parser.add_argument("-m", dest="path")
 parser.add_argument("--port", type=int)
 parser.add_argument("--host")
 args, _ = parser.parse_known_args()
+if args.path:  # a pulled Docker model: the fixture's "GGUF" holds the behaviour (ready, crash, hang…)
+    args.model = open(args.path, encoding="utf-8").read().split()[0]
 print(f"fake initializing {args.model}", flush=True)
 if args.model == "crash":
     print("fake cannot allocate model memory", flush=True)

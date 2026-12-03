@@ -21,7 +21,7 @@ def proxy_function():
     function = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "chat_completions")
     function.decorator_list = []
     scope = {"os": os, "json": __import__("json"), "Body": lambda *args, **kwargs: None,
-             "llama_coder": lambda: True, "llama_coder2": lambda: True, "llama_coder3": lambda: True,
+             "llama_coder": lambda: True, "llama_coder2": lambda: True, "llama_coder3": lambda: True, "llama_coder4": lambda: True,
              "Response": Response}
     exec(compile(ast.Module(body=[function], type_ignores=[]), "serve/app.py", "exec"), scope)
     return scope["chat_completions"]

@@ -4,23 +4,37 @@ Port 8080 is the control plane; a supervised llama-server runs on 8081. /health
 reports model readiness (503 while loading); /router includes the selected model,
 loading time, last error and active requests. Requests wait a bounded time for a
 model, while its background load can continue for the configured load timeout.
+
+A model is a Hugging Face GGUF repo ("unsloth/…-GGUF:QUANT", llama-server -hf) or a
+Docker Hub model ("docker:ai/qwen3.6:35B-A3B-UD-Q4_K_M"). Docker models are pulled
+here, every GGUF part of a split model, checked against their sha256 digests and
+resumed after an interruption; llama-server then opens the first part with -m.
 """
+import base64
 import collections
+import hashlib
 import http.client
 import http.server
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 
 INNER = int(os.environ.get("LLAMA_INNER_PORT", "8081"))
 PORT = int(os.environ.get("LLAMA_ROUTER_PORT", "8080"))
 SERVER = os.environ.get("LLAMA_SERVER", "/app/llama-server")
+DOCKER_REGISTRY = os.environ.get("DOCKER_REGISTRY", "https://registry-1.docker.io").rstrip("/")
+DOCKER_AUTH_URL = os.environ.get("DOCKER_AUTH_URL", "https://auth.docker.io/token")
+DOCKER_CACHE = os.environ.get("DOCKER_MODEL_CACHE", "/root/.cache/llama.cpp/docker")
+CODERS = ("coder", "coder2", "coder3", "coder4")
 MODELS = {"angkor": (os.environ.get("ANGKOR_MODEL", ""), os.environ.get("ANGKOR_ARGS", ""))}
-for slot in ("bayon", "coder", "coder2", "coder3"):
+for slot in ("bayon", *CODERS):
     model = os.environ.get(f"{slot.upper()}_MODEL", "").strip()
     if model.lower() not in ("", "off"):
         MODELS[slot] = (model, os.environ.get(f"{slot.upper()}_ARGS", ""))
@@ -45,7 +59,7 @@ class ModelUnavailable(RuntimeError):
 
 def clean(value):
     text = str(value)
-    for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "VIRGO_API_KEY"):
+    for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "VIRGO_API_KEY", "DOCKER_HUB_TOKEN"):
         secret = os.environ.get(key)
         if secret:
             text = text.replace(secret, "[redacted]")
@@ -92,13 +106,154 @@ def capture_logs(proc, lines):
         proc.stdout.close()
 
 
+def docker_ref(model):
+    """"docker:ai/qwen3.6:35B-A3B-UD-Q4_K_M" → ("ai/qwen3.6", "35B-A3B-UD-Q4_K_M"); None for Hugging Face names."""
+    if not model.lower().startswith("docker:"):
+        return None
+    repo, _, tag = model[len("docker:"):].strip().partition(":")
+    if not repo:
+        raise ValueError(f"no Docker repository in {model!r}")
+    return (repo if "/" in repo else "ai/" + repo), (tag or "latest")
+
+
+class _SameHostAuth(urllib.request.HTTPRedirectHandler):
+    """Docker Hub redirects blobs to a signed CDN address: don't send the registry token there."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urllib.parse.urlsplit(newurl).netloc != urllib.parse.urlsplit(req.full_url).netloc:
+            new.remove_header("Authorization")
+        return new
+
+
+_docker_http = urllib.request.build_opener(_SameHostAuth)
+
+
+def docker_open(url, token, headers=None, timeout=60):
+    headers = dict(headers or {})
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    return _docker_http.open(urllib.request.Request(url, headers=headers), timeout=timeout)
+
+
+def docker_files(repo, tag, token):
+    """The GGUF files of a Docker model, in order: [(file name, digest, size)]. Single-file models
+    (Docker's own GGUF layer) and split ones (one CNCF weight layer per -0000N-of-0000M.gguf) both work;
+    vision projectors (mmproj), licenses and docs are skipped."""
+    accept = ("application/vnd.oci.image.manifest.v1+json,application/vnd.docker.distribution.manifest.v2+json,"
+              "application/vnd.oci.image.index.v1+json")
+    with docker_open(f"{DOCKER_REGISTRY}/v2/{repo}/manifests/{tag}", token, {"Accept": accept}) as res:
+        manifest = json.load(res)
+    if manifest.get("manifests") and not manifest.get("layers"):  # an index: take its (only) model manifest
+        digest = manifest["manifests"][0]["digest"]
+        with docker_open(f"{DOCKER_REGISTRY}/v2/{repo}/manifests/{digest}", token, {"Accept": accept}) as res:
+            manifest = json.load(res)
+    files = []
+    for layer in manifest.get("layers", []):
+        kind = layer.get("mediaType", "").lower()
+        path = (layer.get("annotations") or {}).get("org.cncf.model.filepath", "")
+        if "mmproj" in kind or "mmproj" in path.lower():
+            continue
+        if "gguf" in kind or path.lower().endswith(".gguf"):
+            files.append((os.path.basename(path), layer["digest"], int(layer["size"])))
+    if not files:
+        raise RuntimeError(f"docker:{repo}:{tag} has no GGUF files (safetensors-only models need vLLM, not llama.cpp)")
+    if any(not name or name in (".", "..") for name, _, _ in files):
+        return [("model.gguf" if len(files) == 1 else f"model-{i:05d}-of-{len(files):05d}.gguf", digest, size)
+                for i, (_, digest, size) in enumerate(files, 1)]
+    return sorted(files)  # "…-00001-of-0000N.gguf" first: llama-server opens it and finds the rest
+
+
+def docker_pull(repo, tag, deadline, note):
+    """Download a Docker Hub model into DOCKER_CACHE (resuming .part files) and return its first GGUF."""
+    query = urllib.parse.urlencode({"service": "registry.docker.io", "scope": f"repository:{repo}:pull"})
+    token = ""
+    try:
+        if DOCKER_AUTH_URL:
+            # Signed in (a Docker Hub access token), the pull rate limit is higher than anonymous.
+            login = (os.environ.get("DOCKER_HUB_USERNAME", ""), os.environ.get("DOCKER_HUB_TOKEN", ""))
+            headers = {"Authorization": "Basic " + base64.b64encode(":".join(login).encode()).decode()} if all(login) else {}
+            with _docker_http.open(urllib.request.Request(f"{DOCKER_AUTH_URL}?{query}", headers=headers), timeout=60) as res:
+                token = json.load(res).get("token", "")
+        files = docker_files(repo, tag, token)
+    except urllib.error.HTTPError as err:
+        hint = {429: "Docker Hub's pull rate limit was reached; set DOCKER_HUB_USERNAME and DOCKER_HUB_TOKEN or wait an hour",
+                401: "Docker Hub refused the login or the repository is private",
+                404: "no such Docker Hub model or tag"}.get(err.code, "Docker Hub error")
+        raise RuntimeError(f"docker:{repo}:{tag}: HTTP {err.code}: {hint}") from None
+    folder = os.path.join(DOCKER_CACHE, f"{repo.replace('/', '_')}_{tag}")
+    os.makedirs(folder, exist_ok=True)
+
+    def size_of(path):
+        return os.path.getsize(path) if os.path.exists(path) else 0
+
+    # A finished file was checked when it was downloaded; only missing ones are fetched.
+    missing = [(n, d, s) for n, d, s in files if size_of(os.path.join(folder, n)) != s]
+    need = sum(s - min(s, size_of(os.path.join(folder, n + ".part"))) for n, _, s in missing)
+    free = shutil.disk_usage(folder).free
+    if need > free:
+        raise RuntimeError(f"docker:{repo}:{tag} needs {need / 1e9:.0f} GB more disk in {DOCKER_CACHE}, only {free / 1e9:.0f} GB free")
+    if missing:
+        note(f"docker:{repo}:{tag}: downloading {len(missing)} of {len(files)} file(s), {sum(s for _, _, s in missing) / 1e9:.1f} GB")
+    for number, (name, digest, size) in enumerate(missing, 1):
+        final, part = os.path.join(folder, name), os.path.join(folder, name + ".part")
+        algo, _, want = digest.partition(":")
+        if algo != "sha256" or len(want) != 64:
+            raise RuntimeError(f"unexpected digest {digest!r} for {name}")
+        sha = hashlib.sha256()
+        have = size_of(part)
+        if have > size:
+            os.remove(part)
+            have = 0
+        if have:  # resuming: hash what's already there
+            with open(part, "rb") as old:
+                for chunk in iter(lambda: old.read(1 << 24), b""):
+                    sha.update(chunk)
+        if have < size:
+            headers = {"Range": f"bytes={have}-"} if have else {}
+            next_notice = time.monotonic() + 30
+            with docker_open(f"{DOCKER_REGISTRY}/v2/{repo}/blobs/{digest}", token, headers, timeout=120) as res:
+                if have and res.status != 206:  # the server ignored the range: start this file over
+                    sha, have = hashlib.sha256(), 0
+                with open(part, "ab" if have else "wb") as out:
+                    for chunk in iter(lambda: res.read(1 << 23), b""):
+                        out.write(chunk)
+                        sha.update(chunk)
+                        have += len(chunk)
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError(f"download of {name} stopped at {have / 1e9:.1f}/{size / 1e9:.1f} GB by the load "
+                                               "timeout; raise VIRGO_LLAMA_LOAD_TIMEOUT (the next request resumes it)")
+                        if time.monotonic() >= next_notice:
+                            note(f"downloading {name} ({number}/{len(missing)}): {have / 1e9:.1f}/{size / 1e9:.1f} GB")
+                            next_notice = time.monotonic() + 30
+        if have != size or sha.hexdigest() != want:
+            os.remove(part)
+            raise RuntimeError(f"{name} failed its checksum ({have} of {size} bytes); it will download again")
+        os.replace(part, final)
+        note(f"downloaded {name}")
+    return os.path.join(folder, files[0][0])
+
+
 def load_model(name, old):
     proc = None
     reader = None
     try:
         terminate(old)
         model, extra = MODELS[name]
-        args = [SERVER, "-hf", model, *shlex.split(extra), "--host", "127.0.0.1", "--port", str(INNER)]
+        ref = docker_ref(model)
+        if ref:
+            with cond:
+                lines = state["logs"]
+
+            def note(line):
+                log(line)
+                with cond:
+                    lines.append(clean(line))
+
+            source = ["-m", docker_pull(*ref, state["started"] + LOAD_TIMEOUT, note)]
+        else:
+            source = ["-hf", model]
+        args = [SERVER, *source, *shlex.split(extra), "--host", "127.0.0.1", "--port", str(INNER)]
         proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, errors="replace", bufsize=1)
         with cond:
@@ -200,11 +355,9 @@ def which(body):
         asked = str(json.loads(body or b"{}").get("model") or "").lower()
     except (ValueError, AttributeError):
         asked = ""
-    for slot in ("coder3", "coder2"):
-        if slot in asked and slot in MODELS:
-            return slot
-    if "coder" in asked and "coder2" not in asked and "coder3" not in asked and "coder" in MODELS:
-        return "coder"
+    for slot in reversed(CODERS):  # "virgo-coder4" before "virgo-coder" (it contains "coder" too)
+        if slot in asked:
+            return slot if slot in MODELS else "angkor"
     return "bayon" if "bayon" in asked and "bayon" in MODELS else "angkor"
 
 
