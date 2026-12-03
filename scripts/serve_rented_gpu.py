@@ -3,6 +3,7 @@ notebooks, without a notebook. Downloads Virgo's models, sets up Virgo's voice, 
 Cloudflare Tunnel, then runs the server and restarts it if it ever stops.
 """
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -136,7 +137,8 @@ if os.environ.get("USE_VIRGO_VOICE", "1") != "0":
         [python, "-c", "import voxcpm, soundfile, huggingface_hub"], capture_output=True).returncode
     if not voice_ready:
         print("⏳ Installing Virgo's voice (first start only, a few minutes)...")
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "uv"], check=True)
+        if not shutil.which("uv"):  # the Docker image already has it
+            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--root-user-action=ignore", "uv"], check=True)
         if not os.path.exists(python):
             subprocess.run(["uv", "venv", "-q", "--python", "3.11", env_dir], check=True)
         r = subprocess.run(["uv", "pip", "install", "-q", "--python", python, "git+https://github.com/OpenBMB/VoxCPM", "soundfile", "huggingface_hub"])
