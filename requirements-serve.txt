@@ -6,3 +6,4 @@ python-multipart
 soundfile>=0.12
 edge-tts==7.2.8  # a version known to work; Microsoft's Khmer voices (Sreymom, Piseth) as the fallback voice; see speech/ms_voice.py
 lingua-language-detector>=2.0  # tells languages apart (French, Vietnamese...) so each gets its own voice
+protobuf  # transformers 4.x needs it to load sentencepiece tokenizers (the Khmer speech-to-text model)

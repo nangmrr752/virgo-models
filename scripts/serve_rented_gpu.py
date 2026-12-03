@@ -130,10 +130,15 @@ if big_chat_alone and os.environ.get("USE_VIRGO_VOICE", "1") != "0" and os.envir
 if os.environ.get("USE_VIRGO_VOICE", "1") != "0":
     env_dir = os.path.join(WORKSPACE, "vox-env")
     python = os.path.join(env_dir, "bin", "python")
-    if not os.path.exists(python):
+    # Checked on every start, not only when the environment is new: an install that was cut off (a restart
+    # mid-download) leaves the environment without some packages, e.g. "No module named 'soundfile'".
+    voice_ready = os.path.exists(python) and not subprocess.run(
+        [python, "-c", "import voxcpm, soundfile, huggingface_hub"], capture_output=True).returncode
+    if not voice_ready:
         print("⏳ Installing Virgo's voice (first start only, a few minutes)...")
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", "uv"], check=True)
-        subprocess.run(["uv", "venv", "-q", "--python", "3.11", env_dir], check=True)
+        if not os.path.exists(python):
+            subprocess.run(["uv", "venv", "-q", "--python", "3.11", env_dir], check=True)
         r = subprocess.run(["uv", "pip", "install", "-q", "--python", python, "git+https://github.com/OpenBMB/VoxCPM", "soundfile", "huggingface_hub"])
         if r.returncode:
             subprocess.run(["uv", "pip", "install", "-q", "--python", python, "voxcpm", "soundfile", "huggingface_hub"], check=True)
