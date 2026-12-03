@@ -6,7 +6,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg espeak-n
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /virgo
 COPY requirements-serve.txt requirements-train.txt ./
-RUN pip install --no-cache-dir -r requirements-serve.txt uv && pip uninstall -y -q torchao 2>/dev/null || true
+# transformers<5: transformers 5 needs PyTorch 2.6+ and quietly turns itself off on this image's 2.5.1, so speech-
+# to-text ("PyTorch should be installed") and the Kokoro English voice (it uses transformers too) both stop working.
+RUN pip install --no-cache-dir -r requirements-serve.txt "transformers>=4.50,<5" uv && pip uninstall -y -q torchao 2>/dev/null || true
 COPY . .
 ENV WORKSPACE=/workspace HF_HOME=/workspace/hf-cache PIP_CACHE_DIR=/workspace/pip-cache UV_CACHE_DIR=/workspace/uv-cache \
     VIRGO_TUNNEL=external PYTHONUNBUFFERED=1

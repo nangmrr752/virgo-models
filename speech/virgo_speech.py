@@ -515,8 +515,8 @@ class VirgoSpeech:
             from kokoro import KPipeline
 
             return ("kokoro", KPipeline(lang_code="a"))  # American English
-        except Exception:
-            pass
+        except Exception as err:
+            print("Kokoro's English voice isn't available:", repr(err))
         if os.environ.get("VIRGO_ALLOW_MMS") != "1":
             raise RuntimeError("No English voice: install edge-tts or kokoro, or set AZURE_SPEECH_KEY.")
         return ("mms", self._mms("facebook/mms-tts-eng"))
