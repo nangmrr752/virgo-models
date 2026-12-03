@@ -9,10 +9,15 @@ A model is a Hugging Face GGUF repo ("unsloth/…-GGUF:QUANT", llama-server -hf)
 Docker Hub model ("docker:ai/qwen3.6:35B-A3B-UD-Q4_K_M"). Docker models are pulled
 here, every GGUF part of a split model, checked against their sha256 digests and
 resumed after an interruption; llama-server then opens the first part with -m.
+
+Without ANGKOR_MODEL (the coding-only stack, docker-compose.coder.yml) the first coding
+model is the default. <SLOT>_ALIASES names a slot for coding tools ("kimi-k3,kimi"),
+GET /v1/models lists every slot, and ROUTER_API_KEY, when set, is required as a Bearer token.
 """
 import base64
 import collections
 import hashlib
+import hmac
 import http.client
 import http.server
 import json
@@ -33,11 +38,18 @@ DOCKER_REGISTRY = os.environ.get("DOCKER_REGISTRY", "https://registry-1.docker.i
 DOCKER_AUTH_URL = os.environ.get("DOCKER_AUTH_URL", "https://auth.docker.io/token")
 DOCKER_CACHE = os.environ.get("DOCKER_MODEL_CACHE", "/root/.cache/llama.cpp/docker")
 CODERS = ("coder", "coder2", "coder3", "coder4")
-MODELS = {"angkor": (os.environ.get("ANGKOR_MODEL", ""), os.environ.get("ANGKOR_ARGS", ""))}
-for slot in ("bayon", *CODERS):
+API_KEY = os.environ.get("ROUTER_API_KEY", "").strip()
+MODELS = {}
+ALIASES = {}  # "kimi-k3" → "coder4": the names coding tools can ask for
+for slot in ("angkor", "bayon", *CODERS):
     model = os.environ.get(f"{slot.upper()}_MODEL", "").strip()
     if model.lower() not in ("", "off"):
         MODELS[slot] = (model, os.environ.get(f"{slot.upper()}_ARGS", ""))
+        for alias in os.environ.get(f"{slot.upper()}_ALIASES", "").split(","):
+            if alias.strip():
+                ALIASES[alias.strip().lower()] = slot
+# Angkor-2.0 on the Virgo stack; the first coding model on the coding-only stack.
+DEFAULT = next(iter(MODELS), "")
 IDLE = max(1, int(os.environ.get("BAYON_IDLE", "600") or 600))
 LOAD_TIMEOUT = max(1, float(os.environ.get("MODEL_LOAD_TIMEOUT", "1800")))
 WAIT_TIMEOUT = max(1, float(os.environ.get("MODEL_WAIT_TIMEOUT", "90")))
@@ -59,7 +71,7 @@ class ModelUnavailable(RuntimeError):
 
 def clean(value):
     text = str(value)
-    for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "VIRGO_API_KEY", "DOCKER_HUB_TOKEN"):
+    for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "VIRGO_API_KEY", "DOCKER_HUB_TOKEN", "ROUTER_API_KEY"):
         secret = os.environ.get(key)
         if secret:
             text = text.replace(secret, "[redacted]")
@@ -342,12 +354,12 @@ def release():
         cond.notify_all()
 
 
-def back_to_angkor():
+def back_to_default():
     while True:
         time.sleep(30)
         with cond:
-            if state["status"] == "ready" and state["name"] != "angkor" and not state["active"] and not waiting and time.monotonic() - state["last"] > IDLE:
-                begin_load("angkor")
+            if state["status"] == "ready" and state["name"] != DEFAULT and not state["active"] and not waiting and time.monotonic() - state["last"] > IDLE:
+                begin_load(DEFAULT)
 
 
 def which(body):
@@ -355,10 +367,22 @@ def which(body):
         asked = str(json.loads(body or b"{}").get("model") or "").lower()
     except (ValueError, AttributeError):
         asked = ""
+    if asked in ALIASES:
+        return ALIASES[asked]
     for slot in reversed(CODERS):  # "virgo-coder4" before "virgo-coder" (it contains "coder" too)
         if slot in asked:
-            return slot if slot in MODELS else "angkor"
-    return "bayon" if "bayon" in asked and "bayon" in MODELS else "angkor"
+            return slot if slot in MODELS else DEFAULT
+    return "bayon" if "bayon" in asked and "bayon" in MODELS else DEFAULT
+
+
+def model_list():
+    """OpenAI's GET /v1/models: every configured slot (not just the loaded one), by its first alias."""
+    names = {}
+    for alias, slot in ALIASES.items():
+        names.setdefault(slot, alias)
+    return {"object": "list", "data": [
+        {"id": names.get(slot) or (f"virgo-{slot}" if slot in CODERS else slot), "object": "model",
+         "owned_by": "virgo", "slot": slot, "source": MODELS[slot][0]} for slot in MODELS]}
 
 
 def snapshot():
@@ -425,13 +449,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
         finally:
             conn.close()
 
+    def allowed(self):
+        """With ROUTER_API_KEY set, every request but /live and /health needs "Authorization: Bearer <key>"."""
+        if not API_KEY or self.path.startswith(("/live", "/health")):
+            return True
+        sent = self.headers.get("authorization", "")
+        if hmac.compare_digest(sent.encode(), f"Bearer {API_KEY}".encode()):
+            return True
+        self.send_json(401, {"error": {"code": "unauthorized", "message": "missing or wrong API key"}})
+        return False
+
     def do_GET(self):
+        if not self.allowed():
+            return
         if self.path.startswith("/live"):
             self.send_json(200, {"status": "ok"})
             return
         if self.path.startswith(("/health", "/router")):
             info = snapshot()
             self.send_json(200 if self.path.startswith("/router") or info["ready"] else 503, info)
+            return
+        if self.path.split("?")[0].rstrip("/") == "/v1/models":
+            self.send_json(200, model_list())
             return
         try:
             self._forward("GET")
@@ -444,6 +483,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("content-length") or 0))
+        if not self.allowed():
+            return
         name = which(body)
         log(f"received {self.command} {self.path}; selected={name}")
         try:
@@ -470,14 +511,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 
 def main():
-    if not MODELS["angkor"][0]:
-        raise SystemExit("ANGKOR_MODEL isn't set")
+    if not DEFAULT:
+        raise SystemExit("no model is set: ANGKOR_MODEL, or a coding model (CODER_MODEL …)")
     server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     server.daemon_threads = True
     log(f"listening on :{PORT}; models:", ", ".join(MODELS))
     with cond:
-        begin_load("angkor")
-    threading.Thread(target=back_to_angkor, daemon=True).start()
+        begin_load(DEFAULT)
+    threading.Thread(target=back_to_default, daemon=True).start()
     try:
         server.serve_forever()
     finally:

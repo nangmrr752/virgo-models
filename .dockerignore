@@ -1,6 +1,7 @@
 .git
 **/out/
 .env
+.env.coder
 **/__pycache__
 chat/data_bayon
 env.sh
