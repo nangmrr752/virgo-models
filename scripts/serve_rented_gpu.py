@@ -62,18 +62,30 @@ def has_file(repo, name):
         return False
 
 # snapshot_download only fetches what changed, so a restart picks up newly trained models.
+# VIRGO_LLAMA_URL: chat runs in llama.cpp (the "llama" service: Angkor-2.0, Bayon-2.0 on demand, the coders), so
+# the 1.0 chat models aren't downloaded or loaded here: Angkor-1.0's Gemma 3 base and Bayon-1.0 (~55 GB) would
+# only fill the disk, and a local Bayon-1.0 would take the GPU memory llama.cpp needs.
+llama = bool(os.environ.get("VIRGO_LLAMA_URL", "").strip())
+if llama:
+    print("✅ Chat through llama.cpp at", os.environ["VIRGO_LLAMA_URL"].strip(),
+          f"({os.environ.get('VIRGO_LLAMA_NAME', 'Angkor-2.0').strip() or 'Angkor-2.0'}"
+          + (f", {os.environ.get('VIRGO_BAYON_NAME', 'Bayon-2.0').strip() or 'Bayon-2.0'} on demand)"
+             if os.environ.get("VIRGO_BAYON_MODEL", "").strip() else ")"))
+    if os.environ.get("VIRGO_MAIN", "").lower() == "bayon":
+        print("ℹ️ VIRGO_MAIN=bayon is for Bayon-1.0 without llama.cpp; ignored. Bayon-2.0 comes from VIRGO_BAYON_MODEL.")
+        os.environ["VIRGO_MAIN"] = "angkor"
 # VIRGO_MAIN=bayon: Bayon instead of Angkor (Bayon 27B and Angkor don't both fit one 24 GB GPU).
-bayon_only = os.environ.get("VIRGO_MAIN", "angkor").lower() == "bayon"
+bayon_only = not llama and os.environ.get("VIRGO_MAIN", "angkor").lower() == "bayon"
 ADAPTER = link_to_workspace("chat/out/virgo-1.0-chat-lora")
-if not bayon_only:
+if not bayon_only and not llama:
     repo = os.environ.get("HF_MODEL") or next(
         (r for r in candidates("Angkor-1.0-12B", api) + candidates("Angkor-1.0-4B", api) if has_file(r, "adapter_config.json")),
         candidates("Angkor-1.0-4B", api)[-1])
     print("⬇️ Downloading", repo)
     snapshot_download(repo, local_dir=ADAPTER)
-os.environ["VIRGO_CHAT_MODELS"] = "" if bayon_only else f"virgo-1.0-angkor={ADAPTER}"
+os.environ["VIRGO_CHAT_MODELS"] = "" if bayon_only or llama else f"virgo-1.0-angkor={ADAPTER}"
 
-if bayon_only or os.environ.get("SERVE_BAYON", "1") != "0":
+if not llama and (bayon_only or os.environ.get("SERVE_BAYON", "1") != "0"):
     has_bayon = False
     for bayon_repo in candidates("Bayon-1.0-27B", api) + candidates("Bayon-1.0-12B", api) + candidates("Bayon-1.0-4B", api):
         try:
@@ -215,7 +227,7 @@ for _ in range(600):
     try:
         urllib.request.urlopen("http://localhost:8000/v1/models", timeout=5)
         print("✅ Virgo server is live at the hostname configured for your Cloudflare tunnel")
-        print("   Models:", os.environ["VIRGO_CHAT_MODELS"].replace(ROOT + "/", ""))
+        print("   Models:", "chat through llama.cpp" if llama else os.environ["VIRGO_CHAT_MODELS"].replace(ROOT + "/", ""))
         break
     except Exception:
         if server.poll() is not None:
