@@ -212,6 +212,22 @@ class RouterTests(unittest.TestCase):
         self.assertTrue(any("downloading" in line for line in router.get("/router")[1]["last_output"]))
         router.ready()
 
+    def test_local_gguf_path_is_opened_with_m_and_a_missing_one_says_where_to_put_it(self):
+        folder = tempfile.mkdtemp()
+        gguf = os.path.join(folder, "model.gguf")
+        with open(gguf, "w", encoding="utf-8") as out:
+            out.write("ready")  # the fixture reads its behaviour from the "GGUF"
+        router = self.router(coder=gguf, coder2=os.path.join(folder, "missing.gguf"), wait=3)
+        router.ready()
+        code, body = router.request("/v1/chat/completions", {"model": "virgo-coder"})
+        self.assertEqual(code, 200)
+        self.assertEqual(router.get("/router")[1]["loaded"], "coder")
+        code, error = router.request("/v1/chat/completions", {"model": "virgo-coder2"})
+        self.assertEqual(code, 503)
+        self.assertEqual(error["error"]["code"], "model_load_failed")
+        self.assertIn("isn't in the llama container", error["error"]["message"])
+        self.assertIn("/root/.cache/llama.cpp/local/", error["error"]["message"])
+
     def test_initial_model_failure_does_not_kill_router_and_another_model_can_recover(self):
         router = self.router(angkor="crash", wait=3)
         router.until(lambda: router.get("/router")[1]["status"] == "failed")
