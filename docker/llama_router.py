@@ -9,6 +9,8 @@ A model is a Hugging Face GGUF repo ("unsloth/…-GGUF:QUANT", llama-server -hf)
 Docker Hub model ("docker:ai/qwen3.6:35B-A3B-UD-Q4_K_M"). Docker models are pulled
 here, every GGUF part of a split model, checked against their sha256 digests and
 resumed after an interruption; llama-server then opens the first part with -m.
+llama-server prints no progress for a -hf download when its output isn't a terminal, so the
+switcher logs it from how much the cache grows ("downloading: 6.2/19.0 GB at 68 MB/s").
 
 Without ANGKOR_MODEL (the coding-only stack, docker-compose.coder.yml) the first coding
 model is the default. <SLOT>_ALIASES names a slot for coding tools ("kimi-k3,kimi"),
@@ -22,6 +24,7 @@ import http.client
 import http.server
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -54,6 +57,8 @@ IDLE = max(1, int(os.environ.get("BAYON_IDLE", "600") or 600))
 LOAD_TIMEOUT = max(1, float(os.environ.get("MODEL_LOAD_TIMEOUT", "1800")))
 WAIT_TIMEOUT = max(1, float(os.environ.get("MODEL_WAIT_TIMEOUT", "90")))
 FAILURE_COOLDOWN = 30
+PROGRESS_INTERVAL = max(0.1, float(os.environ.get("ROUTER_PROGRESS_INTERVAL", "30")))
+HF_ENDPOINT = os.environ.get("HF_ENDPOINT", "https://huggingface.co").rstrip("/")
 
 state = {"name": None, "proc": None, "active": 0, "last": time.monotonic(),
          "status": "starting", "started": None, "error": "", "failed_at": 0,
@@ -116,6 +121,96 @@ def capture_logs(proc, lines):
                     lines.append(line[-1000:])
     finally:
         proc.stdout.close()
+
+
+def hf_cache_dirs():
+    """Where llama-server -hf writes its downloads: the Hugging Face cache (newer llama.cpp) or LLAMA_CACHE."""
+    home = os.path.expanduser("~")
+    hf_home = os.environ.get("HF_HOME") or os.path.join(home, ".cache", "huggingface")
+    dirs = [os.environ.get("HF_HUB_CACHE") or os.path.join(hf_home, "hub"),
+            os.environ.get("LLAMA_CACHE") or os.path.join(home, ".cache", "llama.cpp")]
+    return list(dict.fromkeys(d for d in dirs if d))
+
+
+def bytes_written_since(dirs, since):
+    """Bytes in files under dirs changed since `since` (wall-clock): what a running download has written.
+    Docker Hub models are skipped (the switcher reports their progress itself), and symlinks are not followed."""
+    docker = os.path.realpath(DOCKER_CACHE)
+    total = 0
+    for top in dirs:
+        for root, subdirs, files in os.walk(top):
+            subdirs[:] = [d for d in subdirs if os.path.realpath(os.path.join(root, d)) != docker]
+            for name in files:
+                try:
+                    info = os.lstat(os.path.join(root, name))
+                except OSError:
+                    continue
+                if not os.path.islink(os.path.join(root, name)) and info.st_mtime >= since:
+                    total += info.st_size
+    return total
+
+
+SPLIT = re.compile(r"-\d{5}-of-\d{5}$")
+
+
+def hf_download_size(model):
+    """Size in bytes of the GGUF that "-hf repo[:QUANT]" fetches, from the Hugging Face API; None when it
+    can't be told for sure (offline, private repo without a token, or the tag matches more than one file)."""
+    repo, _, tag = model.partition(":")
+    tag = (tag or "Q4_K_M").upper()
+    headers = {"User-Agent": "virgo-llama-router"}
+    token = os.environ.get("HF_TOKEN") or os.environ.get("HUGGING_FACE_HUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    url = f"{HF_ENDPOINT}/api/models/{urllib.parse.quote(repo)}/tree/main?recursive=1"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=15) as res:
+            tree = json.loads(res.read())
+    except Exception:
+        return None
+    groups = collections.defaultdict(int)  # one GGUF (every part of a split one) → its size
+    for item in tree if isinstance(tree, list) else []:
+        path = item.get("path", "")
+        if item.get("type") != "file" or not path.lower().endswith(".gguf") or "mmproj" in path.lower():
+            continue
+        if tag in path.upper():
+            size = (item.get("lfs") or {}).get("size") or item.get("size") or 0
+            groups[SPLIT.sub("", path[:-5])] += size
+    return next(iter(groups.values())) if len(groups) == 1 else None
+
+
+class DownloadWatch:
+    """Progress of a -hf download, told from how much the cache grows (llama-server prints no progress when
+    its output isn't a terminal, so the log would otherwise sit on one startup line for many minutes)."""
+
+    def __init__(self, model):
+        self.dirs = hf_cache_dirs()
+        self.since = time.time() - 1
+        self.seen = 0
+        self.at = time.monotonic()
+        self.total = None
+        threading.Thread(target=self._size, args=(model,), daemon=True).start()
+
+    def _size(self, model):
+        self.total = hf_download_size(model)
+
+    def check(self):
+        """A progress line while the download is growing; None once nothing more is being written."""
+        try:
+            done = bytes_written_since(self.dirs, self.since)
+        except OSError:
+            return None
+        now = time.monotonic()
+        grew, rate = done - self.seen, (done - self.seen) / max(now - self.at, 1e-6)
+        self.seen, self.at = done, now
+        if grew <= 0:
+            return None
+        total = self.total
+        amount = f"{done / 1e9:.1f}/{total / 1e9:.1f} GB" if total and total >= done else f"{done / 1e9:.1f} GB"
+        line = f"downloading: {amount} at {rate / 1e6:.0f} MB/s"
+        if total and total > done and rate > 0:
+            line += f", about {(total - done) / rate / 60:.0f} min left"
+        return line
 
 
 def docker_ref(model):
@@ -263,8 +358,10 @@ def load_model(name, old):
                     lines.append(clean(line))
 
             source = ["-m", docker_pull(*ref, state["started"] + LOAD_TIMEOUT, note)]
+            watch = None
         else:
             source = ["-hf", model]
+            watch = DownloadWatch(model)
         args = [SERVER, *source, *shlex.split(extra), "--host", "127.0.0.1", "--port", str(INNER)]
         proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, errors="replace", bufsize=1)
@@ -273,7 +370,7 @@ def load_model(name, old):
             lines = state["logs"]
         reader = threading.Thread(target=capture_logs, args=(proc, lines), daemon=True)
         reader.start()
-        next_notice = time.monotonic() + 30
+        next_notice = time.monotonic() + PROGRESS_INTERVAL
         while True:
             if proc.poll() is not None:
                 raise RuntimeError(f"llama-server exited with code {proc.returncode}; inspect the startup log for download, CUDA or memory errors")
@@ -287,8 +384,15 @@ def load_model(name, old):
                 log(f"{name} ready in {elapsed:.0f}s")
                 return
             if time.monotonic() >= next_notice:
-                log(f"still loading {name} ({elapsed:.0f}s); last output:", lines[-1] if lines else "no llama-server output yet")
-                next_notice = time.monotonic() + 30
+                progress = watch.check() if watch else None
+                if progress:
+                    log(f"still loading {name} ({elapsed:.0f}s); {progress}")
+                    with cond:
+                        if state["proc"] is proc:
+                            lines.append(progress)
+                else:
+                    log(f"still loading {name} ({elapsed:.0f}s); last output:", lines[-1] if lines else "no llama-server output yet")
+                next_notice = time.monotonic() + PROGRESS_INTERVAL
             time.sleep(0.25)
     except Exception as err:
         try:

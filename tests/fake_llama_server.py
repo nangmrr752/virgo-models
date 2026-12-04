@@ -21,6 +21,15 @@ if args.model == "crash":
 if args.model == "hang":
     while True:
         time.sleep(10)
+if args.model.startswith("download"):  # "download:SECONDS": writes ~1 MB per 0.1 s into the HF cache, silently
+    import os
+    folder = os.path.join(os.environ["HOME"], ".cache", "huggingface", "hub", "models--fake", "blobs")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "fake.incomplete"), "wb") as out:
+        for _ in range(int(float(args.model.split(":")[1]) * 10)):
+            out.write(b"\0" * 1_000_000)
+            out.flush()
+            time.sleep(0.1)
 if args.model.startswith("slow"):
     time.sleep(float(args.model.split(":")[1]))
 

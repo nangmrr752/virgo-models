@@ -1,6 +1,7 @@
 """Real HTTP/subprocess checks with a tiny CPU fixture; no CUDA, weights or downloads."""
 import concurrent.futures
 import contextlib
+import http.server
 import json
 import os
 import pathlib
@@ -185,6 +186,31 @@ class RouterTests(unittest.TestCase):
         router.ready()
         self.assertEqual(router.get("/router")[1]["loaded"], "coder")
         self.assertFalse(any("[router] loading coder3:" in line for line in router.logs))
+
+    def test_hf_download_progress_is_logged_with_its_total_size(self):
+        tree = json.dumps([{"type": "file", "path": "model-3.gguf", "size": 30_000_000},
+                           {"type": "file", "path": "mmproj-3.gguf", "size": 999},
+                           {"type": "file", "path": "README.md", "size": 5}]).encode()
+
+        class Api(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200 if self.path.startswith("/api/models/download/tree/main") else 404)
+                self.send_header("content-length", str(len(tree)))
+                self.end_headers()
+                self.wfile.write(tree)
+
+        api = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Api)
+        threading.Thread(target=api.serve_forever, daemon=True).start()
+        self.addCleanup(api.shutdown)
+        home = tempfile.mkdtemp()
+        router = self.router(angkor="download:3", timeout=10, extra={
+            "HOME": home, "ROUTER_PROGRESS_INTERVAL": "0.4", "HF_ENDPOINT": f"http://127.0.0.1:{api.server_port}"})
+        router.until(lambda: any("still loading angkor" in line and "/0.0 GB" in line for line in router.logs), timeout=8)
+        self.assertTrue(any("downloading" in line for line in router.get("/router")[1]["last_output"]))
+        router.ready()
 
     def test_initial_model_failure_does_not_kill_router_and_another_model_can_recover(self):
         router = self.router(angkor="crash", wait=3)
