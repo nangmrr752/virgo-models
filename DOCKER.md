@@ -88,6 +88,7 @@ Later starts are quick: the models are kept in `/opt/virgo/hf-cache` (Hugging Fa
 | `load failed: … exceeded 3600s` | Slow download: raise `VIRGO_LLAMA_LOAD_TIMEOUT`; the next request resumes the download. |
 | `llama-server exited with code …` | Usually out of memory: lower `VIRGO_*_CTX`, add `--n-cpu-moe 8` to `VIRGO_LLAMA_ARGS` / `VIRGO_BAYON_ARGS`, or `USE_VIRGO_VOICE=0`. |
 | `CUDA driver version is insufficient` in the llama log | `VIRGO_LLAMA_CUDA` too new for the driver: 12.2.2 for driver 535, then `docker compose build llama`. |
+| `load failed: … isn't in the llama container` | A local GGUF path the container can't see: move the file under `/opt/virgo/llama-cache` (see "Coding models"). |
 | `docker compose config --services` has no `llama` | `COMPOSE_PROFILES=llama` is missing from `.env`. |
 | Website: "Tool calling needs the llama.cpp models" | `VIRGO_LLAMA_URL` is missing from `.env`; `docker compose up -d virgo`. |
 
@@ -116,6 +117,18 @@ only on a server that big. Their first download can take hours: raise `VIRGO_LLA
 
 Docker Hub limits anonymous pulls per IP address. If the log says the rate limit was reached, add a free
 account's read-only access token to `.env` as `DOCKER_HUB_USERNAME` and `DOCKER_HUB_TOKEN`.
+
+A GGUF you already have works too (any slot, also Angkor or Bayon). Put it in the host's model folder and give
+its path inside the llama container, where `/opt/virgo/llama-cache` is `/root/.cache/llama.cpp`:
+
+```bash
+mkdir -p /opt/virgo/llama-cache/local && mv my-model-Q4_K_M.gguf /opt/virgo/llama-cache/local/
+# .env: VIRGO_CODER2_MODEL=/root/.cache/llama.cpp/local/my-model-Q4_K_M.gguf
+docker compose up -d llama virgo
+```
+
+A path outside that folder (e.g. `/opt/virgo/...` on the host) isn't visible in the container: the load fails and
+the error says where to put the file. For a split model, give the first part (`…-00001-of-0000N.gguf`).
 
 To download a model ahead of time instead of on the first Coder request:
 

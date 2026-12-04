@@ -6,7 +6,8 @@ loading time, last error and active requests. Requests wait a bounded time for a
 model, while its background load can continue for the configured load timeout.
 
 A model is a Hugging Face GGUF repo ("unsloth/…-GGUF:QUANT", llama-server -hf) or a
-Docker Hub model ("docker:ai/qwen3.6:35B-A3B-UD-Q4_K_M"). Docker models are pulled
+Docker Hub model ("docker:ai/qwen3.6:35B-A3B-UD-Q4_K_M"), or a GGUF already on disk (an absolute
+path inside the container, opened with -m; the first part of a split model). Docker models are pulled
 here, every GGUF part of a split model, checked against their sha256 digests and
 resumed after an interruption; llama-server then opens the first part with -m.
 llama-server prints no progress for a -hf download when its output isn't a terminal, so the
@@ -358,6 +359,13 @@ def load_model(name, old):
                     lines.append(clean(line))
 
             source = ["-m", docker_pull(*ref, state["started"] + LOAD_TIMEOUT, note)]
+            watch = None
+        elif os.path.isabs(model):  # a GGUF already on disk, e.g. /root/.cache/llama.cpp/local/model.gguf
+            if not os.path.isfile(model):
+                raise RuntimeError(f"{model} isn't in the llama container. Put the GGUF in the host's VIRGO_LLAMA_CACHE "
+                                   "folder (/opt/virgo/llama-cache by default, mounted at /root/.cache/llama.cpp), e.g. "
+                                   "local/model.gguf, and set the model to /root/.cache/llama.cpp/local/model.gguf")
+            source = ["-m", model]
             watch = None
         else:
             source = ["-hf", model]
