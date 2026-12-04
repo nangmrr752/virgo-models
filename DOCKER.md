@@ -1,8 +1,8 @@
 # Virgo with Docker Compose (your own GPU server)
 
-Two containers: **virgo** (the Virgo server on your GPU: chat, hearing, voice, live voice) and
-**tunnel** (Cloudflare Tunnel, so the website reaches it at your address, e.g. virgo.example.com).
-Both restart by themselves, also after a reboot.
+The containers: **virgo** (the Virgo server on your GPU: hearing, voice, live voice and the API), **llama**
+(llama.cpp, the chat models) and **tunnel** (Cloudflare Tunnel, so the website reaches it at your address, e.g.
+virgo.example.com). They restart by themselves, also after a reboot.
 
 ## Once: Docker with GPU access
 
@@ -18,30 +18,78 @@ nvidia-ctk runtime configure --runtime=docker && systemctl restart docker
 docker run --rm --gpus all ubuntu nvidia-smi   # should show your GPU
 ```
 
-## Start
+## Start (chat through llama.cpp)
 
-```bash
-cd /opt/virgo/virgo-models && git pull
-cp .env.example .env && nano .env      # HF_TOKEN, CF_TUNNEL_TOKEN, VIRGO_API_KEY
-docker compose up -d --build
-docker compose logs -f virgo           # wait for "✅ Virgo server is live"
-curl -m 10 -s 127.0.0.1:8088/v1/models # answers once it's live
-```
+Three containers: **virgo** (hearing, voice, live voice and the API), **llama** (llama.cpp: Angkor-2.0, and
+Bayon-2.0 / the coding model on demand) and **tunnel** (Cloudflare Tunnel). `.env.example` is already set up
+for this; only the three keys need filling in.
+
+1. **Check the server** (once):
+   ```bash
+   nvidia-smi                      # the driver version picks VIRGO_LLAMA_CUDA: 535 → 12.2.2, 550+ → 12.4.1
+   df -h /opt/virgo                # ~35 GB for Angkor-2.0 + Bayon-2.0, ~23 GB more for the coder, plus the voice and ears (~15 GB)
+   free -h                         # ~64 GB RAM: what doesn't fit on the GPU stays in RAM
+   ```
+2. **Get the code** on `main` (a server left on an old `claude/...` branch can't `git pull`):
+   ```bash
+   cd /opt/virgo/virgo-models
+   git checkout main && git pull --ff-only origin main
+   ```
+3. **Settings**: copy the example and fill in `HF_TOKEN`, `CF_TUNNEL_TOKEN` and `VIRGO_API_KEY`. With an older
+   `.env`, compare it with `.env.example` (`diff .env .env.example`); it needs at least `COMPOSE_PROFILES=llama`,
+   `VIRGO_LLAMA_URL=http://llama:8080`, `VIRGO_BAYON_MODEL` (for Bayon-2.0) and `VIRGO_LLAMA_LOAD_TIMEOUT=3600`.
+   ```bash
+   cp .env.example .env && nano .env
+   docker compose config --services   # should list virgo, tunnel and llama
+   ```
+4. **Start**:
+   ```bash
+   docker compose up -d --build
+   docker compose logs -f virgo llama
+   ```
+   virgo starts first ("✅ Chat through llama.cpp at http://llama:8080", then "✅ Virgo server is live"); llama
+   waits for it, so the voice and ears get their GPU memory first. llama then downloads Angkor-2.0 (~16 GB) the
+   first time: the log shows `[router] still loading angkor (…); downloading: 6.2/16.0 GB at 68 MB/s` and
+   finally `[router] angkor ready in …s`.
+5. **Check it**:
+   ```bash
+   docker compose exec -T virgo python /virgo/serve/check_gpu.py                                   # router: ready, loaded angkor
+   docker compose exec -T virgo python /virgo/serve/check_gpu.py --inference --model virgo-1.0-angkor
+   ```
+6. **Download Bayon-2.0 ahead of time** (optional; else the first person who picks Bayon waits for ~19 GB):
+   ```bash
+   docker compose exec -T virgo python /virgo/serve/check_gpu.py --inference --model virgo-1.0-bayon
+   docker compose logs -f llama      # repeat the command above once it says "bayon ready"
+   ```
+   A 503 `model_loading` here is expected while it downloads; the download goes on in the background.
+   Angkor-2.0 comes back after `VIRGO_BAYON_IDLE` seconds (600) without Bayon questions.
 
 In Cloudflare (Zero Trust → Networks → Tunnels → your tunnel → Public Hostname), point your address
 (e.g. virgo.example.com) to `http://127.0.0.1:8088`. Use `127.0.0.1`, not `localhost` (that can mean IPv6).
 Another port: set `VIRGO_PORT` in `.env` and change the route to match.
 
-The first start downloads the models and sets up the voice (a while); later starts are quick, since
-everything is kept in `/opt/virgo/docker`.
+Later starts are quick: the models are kept in `/opt/virgo/hf-cache` (Hugging Face), `/opt/virgo/llama-cache`
+(Docker Hub) and `/opt/virgo/docker` (voice, ears, caches).
 
-- Update: `git pull && docker compose up -d --build`
+- Update (keeps `.env` and the models): `git pull --ff-only origin main && docker compose up -d --build`
 - Stop: `docker compose down`
 - Stop any other Virgo server (RunPod, Kaggle, `start_server.sh`) that uses the same tunnel token.
 - Don't train while it runs: the server uses the GPU.
-- On one 24 GB GPU it serves Angkor, hearing and voice. For Bayon (smarter) instead, add `VIRGO_MAIN=bayon` to `.env`
-  and run `docker compose up -d`: the website then offers Bayon in chat and live voice. Both together need a
-  second GPU or 40 GB+.
+- Without llama.cpp (Angkor-1.0 / Bayon-1.0 loaded by the virgo container): comment out `COMPOSE_PROFILES` and
+  `VIRGO_LLAMA_URL` in `.env`. Then `VIRGO_MAIN=bayon` runs Bayon-1.0 instead of Angkor-1.0; both together need
+  a second GPU or 40 GB+.
+
+### When something goes wrong
+
+| What you see | What it means / what to do |
+|---|---|
+| Chat answers late, llama log says `still loading bayon …; downloading: …` | First download of that model; wait. The chat asks again by itself. |
+| `still loading …; last output: …` for many minutes, no `downloading` | Downloaded, now loading into GPU/RAM, or stuck: check `nvidia-smi`, `free -h` and `docker compose logs llama`. |
+| `load failed: … exceeded 3600s` | Slow download: raise `VIRGO_LLAMA_LOAD_TIMEOUT`; the next request resumes the download. |
+| `llama-server exited with code …` | Usually out of memory: lower `VIRGO_*_CTX`, add `--n-cpu-moe 8` to `VIRGO_LLAMA_ARGS` / `VIRGO_BAYON_ARGS`, or `USE_VIRGO_VOICE=0`. |
+| `CUDA driver version is insufficient` in the llama log | `VIRGO_LLAMA_CUDA` too new for the driver: 12.2.2 for driver 535, then `docker compose build llama`. |
+| `docker compose config --services` has no `llama` | `COMPOSE_PROFILES=llama` is missing from `.env`. |
+| Website: "Tool calling needs the llama.cpp models" | `VIRGO_LLAMA_URL` is missing from `.env`; `docker compose up -d virgo`. |
 
 ## Coding models from Docker Hub
 
@@ -83,7 +131,7 @@ The router now listens on port 8080 while the initial model loads. Its endpoints
 - `/health` returns 200 only for a ready model, otherwise 503 with JSON status.
 - `/router` returns 200 with diagnostic JSON. `selected` is the requested slot; `loaded` is null until readiness succeeds. `status`, `loading_seconds`, `exit_code`, `error`, and `last_output` explain loading or failure. `active: 0` alone does not establish readiness.
 
-Model loading happens in a background thread. Requests wait at most `VIRGO_LLAMA_WAIT_TIMEOUT` seconds (default 90) before returning a retryable JSON 503. A load already in progress continues after its request returns; a request queued behind another model must be retried. `VIRGO_LLAMA_LOAD_TIMEOUT` (default 1800 seconds) includes first-time downloads and stops a loader that never becomes ready. Startup progress is logged every 30 seconds. A failed model has a 30-second retry cooldown, so repeated requests do not continuously restart it. Other configured models can still be requested after a failure.
+Model loading happens in a background thread. Requests wait at most `VIRGO_LLAMA_WAIT_TIMEOUT` seconds (default 90) before returning a retryable JSON 503. A load already in progress continues after its request returns; a request queued behind another model must be retried. `VIRGO_LLAMA_LOAD_TIMEOUT` (3600 seconds in docker-compose.yml) includes first-time downloads and stops a loader that never becomes ready. Startup progress is logged every 30 seconds, including how far a Hugging Face download has got. A failed model has a 30-second retry cooldown, so repeated requests do not continuously restart it. Other configured models can still be requested after a failure.
 
 Update an existing GPU deployment from the model-server repository. Keep your existing `.env` and model-cache volumes:
 
