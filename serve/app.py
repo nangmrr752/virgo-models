@@ -3,7 +3,9 @@
     uvicorn serve.app:app --host 0.0.0.0 --port 8000
 
   POST /v1/chat        {"messages": [...], "model": "virgo-1.0-bayon"}    → {"reply": "..."}  (model: optional;
-                       "stream": true → NDJSON lines {"t": "..."} as it writes)
+                       "stream": true → NDJSON lines {"t": "..."} as it writes; "news": true/false → always/never
+                       add the latest Cambodia headlines, default only when the question asks for news; see
+                       serve/virgo_news.py)
   POST /v1/chat/completions  OpenAI-compatible, with tool calling, for the llama.cpp models (Angkor-2.0,
                        Bayon-2.0) — what Virgo Coder uses. Passed straight to llama.cpp.
   POST /v1/tts         {"text": "សួស្តី", "voice": "af_heart"}              → audio/wav
@@ -33,7 +35,9 @@ from fastapi.responses import PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
-sys.path += [os.path.join(ROOT, d) for d in ("chat", "speech", "image", "video", "realtime")]
+sys.path += [os.path.join(ROOT, d) for d in ("serve", "chat", "speech", "image", "video", "realtime")]
+
+import virgo_news  # noqa: E402  (latest Cambodia headlines for news questions)
 
 app = FastAPI(title="Virgo", version="1.0.0")
 _models = {}
@@ -183,6 +187,7 @@ class ChatBody(BaseModel):
     max_tokens: int = 512
     temperature: float = 0.7
     stream: bool = False  # true: NDJSON lines {"t": "piece"} as the answer is written
+    news: bool | None = None  # true: always add the latest Cambodia headlines; false: never; unset: when asked
 
 
 class TtsBody(BaseModel):
@@ -240,6 +245,7 @@ def chat(body: ChatBody):
     if not body.messages:
         raise HTTPException(400, "No messages.")
     bot = load_chat(body.model)
+    messages = body.messages if body.news is False else virgo_news.add_news(body.messages, force=body.news is True)
     # One answer at a time per local model (no GPU contention). llama.cpp queues requests itself: no lock,
     # so a stream whose caller went away (its generator not closed yet) can't hold up every later chat.
     llama = type(bot).__name__ == "LlamaChat"
@@ -248,12 +254,12 @@ def chat(body: ChatBody):
     if body.stream:
         def pieces():
             with lock:
-                for piece in bot.stream(body.messages, max_tokens, body.temperature):
+                for piece in bot.stream(messages, max_tokens, body.temperature):
                     if piece:
                         yield json.dumps({"t": piece}, ensure_ascii=False) + "\n"
         return StreamingResponse(pieces(), media_type="application/x-ndjson")
     with lock:
-        reply = bot.reply(body.messages, max_tokens, body.temperature)
+        reply = bot.reply(messages, max_tokens, body.temperature)
     return {"model": body.model or next(iter(chat_models())), "reply": reply}
 
 

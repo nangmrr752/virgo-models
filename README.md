@@ -145,6 +145,12 @@ The API (`serve/app.py`):
 
 Set `VIRGO_API_KEY` to require `Authorization: Bearer <key>` (WebSocket: `?key=<key>`).
 
+**Latest Cambodia news in chat:** when a chat question asks about news or what's happening now ("latest news in
+Phnom Penh", "ព័ត៌មានថ្ងៃនេះ"), the server looks up recent matching headlines and gives them to the model, so it can
+answer with sources and dates. It uses free Google News feeds for Cambodia in English and Khmer, with no API key.
+Send `"news": true` to always add headlines, or `"news": false` to never add them. Set `VIRGO_NEWS_FEEDS` (comma-separated
+RSS URLs, `{q}` = the search words) to use other feeds, or `VIRGO_NEWS=0` to turn it off. See `serve/virgo_news.py`.
+
 ## Making Virgo better
 
 - **Chat:** add more examples to `chat/data/` (one JSON line per conversation, same format as
