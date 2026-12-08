@@ -8,6 +8,7 @@
 #   bash scripts/train_local.sh stttest       # hearing test: Khmer CER of the hearing models, see stt_test.sh
 #   bash scripts/train_local.sh voice         # Virgo's live voice (VoxCPM2), see train_voice_local.sh
 #   bash scripts/train_local.sh angkor 12b    # Angkor-1.0-12B (also: angkor 4b → Angkor-1.0-4B)
+#   bash scripts/train_local.sh angkor-2.1    # Angkor-2.1: Angkor-2.0 (Gemma 4 26B A4B) on chat/data → GGUF for llama.cpp, see train_angkor21.sh
 #   bash scripts/train_local.sh distill [N]   # Bayon-1.0-27B answers N checked problems (default 12000), see distill_smart.py
 #   bash scripts/train_local.sh dpo angkor 12b  # DPO on the pairs distill made; uploads only if the hard test improves
 #   bash scripts/train_local.sh all           # everything in order: distill → Angkor 12B → DPO → Bayon 27B → DPO → hearing
@@ -21,6 +22,7 @@ set -euo pipefail
 CODE="$(cd "$(dirname "$0")/.." && pwd)"
 source "$CODE/scripts/env_auto.sh"   # your server (env.sh), Colab or Kaggle
 ROOT="$VIRGO_HOME"
+[ "${1:-}" = angkor-2.1 ] && { shift; exec bash "$CODE/scripts/train_angkor21.sh" "$@"; }  # Angkor-2.1: Angkor-2.0 on chat/data → GGUF
 [ "${1:-}" = voice ] && { shift; exec bash "$CODE/scripts/train_voice_local.sh" "$@"; }  # Virgo's live voice
 [ "${1:-}" = score ] && { shift; exec bash "$CODE/scripts/score_server.sh" "$@"; }  # score the running server
 [ "${1:-}" = stttest ] && { shift; exec bash "$CODE/scripts/stt_test.sh" "$@"; }  # hearing test (Khmer CER)

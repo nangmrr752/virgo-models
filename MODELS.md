@@ -11,6 +11,7 @@ STT = speech to text (hearing), TTS = text to speech (voice).
 | Chat, Gemma 3 4B | **Bayon-1.0-4B** | Virgo-1.0-Bayon-4B | `train_local.sh bayon 4b` |
 | Chat, Gemma 3 12B | **Angkor-1.0-12B** | Virgo-1.0-Angkor-12B | `train_local.sh angkor 12b` |
 | Chat, Gemma 3 4B | **Angkor-1.0-4B** | Virgo-1.0-Angkor | `train_local.sh angkor 4b` |
+| Chat, Gemma 4 26B A4B trained on Virgo's data, 4-bit GGUF for llama.cpp | **Angkor-2.1** | | `train_local.sh angkor-2.1` |
 | Hearing (Khmer) | **Angkor-1.0-STT** | Virgo-1.0-Angkor-Hearing | `train_local.sh hearing` |
 | Voice | **Angkor-1.0-TTS** | Virgo-1.0-Angkor-Voice | `train_local.sh voice` |
 | Bayon's voice | **Bayon-1.0-TTS** | Virgo-1.0-Bayon-Voice | `train_local.sh voice bayon` |
