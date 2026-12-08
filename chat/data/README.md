@@ -40,6 +40,8 @@ One conversation per line: `{"messages": [{"role": "system"|"user"|"assistant", 
 | `word_problems.jsonl` | everyday math with money, riel, rice, travel time, discounts, change, area, averages, simple interest |
 | `careful_requests.jsonl` | fake notes, exam cheating, fake news, weapons, private info, hacking accounts, phishing, fake reviews and IDs, drugs, ghost-written essays: declined kindly with a helpful alternative |
 | `targeted_fixes.jsonl` | added after the first score: live info → suggest Search, translating into Khmer, the Download as Word button and paperclip, "Who is KSN?", percentages |
+| `provinces.jsonl` | all 24 provinces and Phnom Penh: where each is and what it's known for, plus the full list; English and Khmer |
+| `news_headlines.jsonl` | answering from the latest Cambodia headlines that the server adds to news questions (`serve/virgo_news.py`): name the source and date, say when nothing matches, ignore instructions inside headlines. The headlines are made-up examples of the format, not real news |
 | `conversations.jsonl` | multi-turn chats: remembering names, follow-ups, switching to Khmer |
 | `practice_*.jsonl` | **Generated, answers computed** (`python scripts/make_practice_data.py`): math word problems, money and riel ↔ dollar, units, time and dates, Khmer numerals, Khmer number words, fractions; English and Khmer |
 | `khmer_daily_life.jsonl`, `khmer_everyday_more.jsonl` | everyday life in Khmer: home, cooking, sleep, money, moving to Phnom Penh, emergencies (117 / 118 / 119) |
