@@ -1,6 +1,6 @@
 """Turns a trained LoRA adapter into a 4-bit GGUF that Virgo's llama.cpp service runs, and uploads it.
 
-    python scripts/export_gguf.py --base google/gemma-4-26b-a4b-it --adapter <out>/Angkor-2.0-26B --name Angkor-2.0-26B
+    python scripts/export_gguf.py --base google/gemma-4-26b-a4b-it --adapter <out>/Angkor-2.1 --name Angkor-2.1
     python scripts/export_gguf.py ... --dry-run      # only prints the steps and the space they need
 
 Steps:
@@ -32,7 +32,7 @@ language: [km, en]
 # {name}
 
 {base} fine-tuned on Virgo's chat data (English and Khmer) by KSN, merged and quantized to 4-bit GGUF
-({quant}) for llama.cpp. Made with `scripts/train_angkor2.sh` in the virgo-models repository.
+({quant}) for llama.cpp. Made with `scripts/train_angkor21.sh` in the virgo-models repository.
 
 Use it in Virgo's `.env`: `VIRGO_LLAMA_MODEL={repo}:{quant}`
 """
@@ -134,7 +134,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     p.add_argument("--base", required=True, help="the base model the adapter was trained on")
     p.add_argument("--adapter", required=True, help="the adapter folder (chat/train.py's --out)")
-    p.add_argument("--name", required=True, help="Virgo's name for the model, e.g. Angkor-2.0-26B (scripts/names.py)")
+    p.add_argument("--name", required=True, help="Virgo's name for the model, e.g. Angkor-2.1 (scripts/names.py)")
     p.add_argument("--work", help="folder for the big temporary files (default: next to the adapter)")
     p.add_argument("--llama-cpp", default=os.path.join(os.environ.get("VIRGO_HOME", "."), "llama.cpp"))
     p.add_argument("--quant", default="Q4_K_M", help="llama.cpp quantization (Q4_K_M ~ the 4-bit size Virgo runs now)")

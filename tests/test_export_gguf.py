@@ -27,11 +27,11 @@ class ExportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             out = subprocess.run(
                 [sys.executable, str(ROOT / "scripts/export_gguf.py"), "--base", "google/gemma-4-26b-a4b-it",
-                 "--adapter", f"{d}/Angkor-2.0-26B", "--name", "Angkor-2.0-26B", "--llama-cpp", f"{d}/llama.cpp", "--dry-run"],
+                 "--adapter", f"{d}/Angkor-2.1", "--name", "Angkor-2.1", "--llama-cpp", f"{d}/llama.cpp", "--dry-run"],
                 capture_output=True, text=True, check=True).stdout
         for step in ("git clone", "--target llama-quantize", "== Merge", "convert_hf_to_gguf.py", "--outtype bf16",
-                     "llama-quantize", "Angkor-2.0-26B-Q4_K_M.gguf Q4_K_M", "== Upload",
-                     "VIRGO_LLAMA_MODEL=<your org>/Angkor-2.0-26B:Q4_K_M"):
+                     "llama-quantize", "Angkor-2.1-Q4_K_M.gguf Q4_K_M", "== Upload",
+                     "VIRGO_LLAMA_MODEL=<your org>/Angkor-2.1:Q4_K_M"):
             self.assertIn(step, out)
         self.assertIn("~52 GB of RAM", out)
         self.assertFalse(pathlib.Path(d, "llama.cpp").exists())  # a dry run changes nothing
