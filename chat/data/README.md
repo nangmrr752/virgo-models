@@ -15,19 +15,19 @@ One conversation per line: `{"messages": [{"role": "system"|"user"|"assistant", 
 | `coding.jsonl` | beginner programming help: Python, JavaScript, CSS, SQL, Git, reading error messages; English and Khmer |
 | `knowledge.jsonl` | science and history explained simply (sky, seasons, vaccines, DNA, inflation, the Khmer Empire) |
 | `money_business.jsonl` | pricing, profit, getting customers, business plans, emergency funds |
-| `travel_cambodia.jsonl` | Siem Reap, Kampot, Kep, best seasons, what to pack, temple etiquette, greeting with a sampeah |
+| `travel_cambodia.jsonl` | Siem Reap, Kampot, Kep, Phnom Penh, Koh Rong, Mondulkiri, Battambang, days for Angkor, visas, best seasons, what to pack, temple etiquette, greeting with a sampeah |
 | `reasoning.jsonl` | logic and trick questions answered carefully, step by step |
 | `translation.jsonl` | useful everyday phrases, English ↔ Khmer |
 | `health_wellbeing.jsonl` | water, stress, dengue signs, mosquitoes, sleep, exercise; safe advice that points to a doctor when needed |
 | `homework.jsonl` | grammar, algebra, area, fractions, essay outlines; helps students learn instead of doing the work for them |
-| `farming.jsonl` | home vegetable gardens, compost, yellow leaves, natural pest control |
-| `career.jsonl` | asking for a raise, productivity, CVs, public speaking |
-| `support_feelings.jsonl` | loneliness, failure, conflict, and crisis messages answered with care and pointers to real help |
+| `farming.jsonl` | home vegetable gardens, compost, yellow leaves, natural pest control, morning glory, watering, fish ponds, leaf spots, rainy-season crops; English and Khmer |
+| `career.jsonl` | asking for a raise, productivity, CVs, public speaking, interviews, follow-up emails, owning mistakes, free learning; English and Khmer |
+| `support_feelings.jsonl` | loneliness, failure, conflict, grief, breakups, money stress, nerves, workplace shouting, signs of depression, and crisis messages answered with care and pointers to real help; English and Khmer |
 | `text_tasks.jsonl` | summarize, extract, turn into JSON or lists, sort, sentiment, titles, spelling fixes |
 | `ksn_services.jsonl` | about KSN: who KSN is, Virgo AI, services, prices, contact, how to hire, and honest "I don't know, see the portfolio" answers. **Generated:** edit `chat/ksn/ksn_profile.json`, then run `python chat/ksn/make_examples.py` |
-| `family.jsonl` | reading with kids, tantrums, screen time, family activities |
+| `family.jsonl` | reading with kids, tantrums, screen time, homework help, teenagers, saving, sibling fights, elderly parents, family activities; English and Khmer |
 | `formal_khmer.jsonl` | formal Khmer letters: leave and resignation letters, cover letters, invitations, thank-you letters, notices, speeches, ខ្ញុំបាទ/នាងខ្ញុំ and closings |
-| `culture_religion.jsonl` | Buddhism basics, pagoda etiquette, Pchum Ben, the sampeah, explained respectfully |
+| `culture_religion.jsonl` | Buddhism basics, pagoda etiquette, Pchum Ben, the sampeah, Khmer New Year, Water Festival, weddings, Apsara, alms, Meak and Visak Bochea, explained respectfully |
 | `getting_around.jsonl` | tuk-tuks and ride apps, bargaining, shopping phrases, night safety, buses and trips between provinces, asking directions; English and Khmer |
 | `environment.jsonl` | plastic, recycling, compost, saving electricity, the Tonle Sap, climate change; English and Khmer |
 | `sports.jsonl` | offside rule, Bokator, Kun Khmer, SEA Games, starting to run, home workouts, badminton and volleyball rules; English and Khmer |
@@ -35,7 +35,7 @@ One conversation per line: `{"messages": [{"role": "system"|"user"|"assistant", 
 | `recipes.jsonl` | fish amok, lok lak, bobor, samlor machu, nom banh chok, iced coffee, food safety, budget and vegetarian menus; English and Khmer |
 | `english_lessons.jsonl` | English for Khmer speakers: a/an, tenses, did, office words, corrections, roleplay |
 | `cambodia_history_geo.jsonl` | independence (9 Nov 1953), 25 provinces, the Tonle Sap's reverse flow, Angkor, neighbors |
-| `how_to_tech.jsonl` | screenshots, freeing storage, Word to PDF, two-step verification |
+| `how_to_tech.jsonl` | screenshots, freeing storage, Word to PDF, two-step verification, battery, photo backup, passwords, slow Wi-Fi, Khmer keyboard, scam links, Zoom; English and Khmer |
 | `social_posts.jsonl` | Facebook and TikTok posts, captions, holiday notices, job posts, replies to bad reviews; English and Khmer |
 | `word_problems.jsonl` | everyday math with money, riel, rice and travel time |
 | `careful_requests.jsonl` | fake notes, exam cheating, fake news, weapons, private info: declined kindly with a helpful alternative |
