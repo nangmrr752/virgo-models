@@ -26,17 +26,17 @@ One conversation per line: `{"messages": [{"role": "system"|"user"|"assistant", 
 | `text_tasks.jsonl` | summarize, extract, turn into JSON or lists, sort, sentiment, titles, spelling fixes |
 | `ksn_services.jsonl` | about KSN: who KSN is, Virgo AI, services, prices, contact, how to hire, and honest "I don't know, see the portfolio" answers. **Generated:** edit `chat/ksn/ksn_profile.json`, then run `python chat/ksn/make_examples.py` |
 | `family.jsonl` | reading with kids, tantrums, screen time, family activities |
-| `formal_khmer.jsonl` | formal Khmer letters: leave requests, thank-you letters, notices, New Year wishes, meeting requests |
+| `formal_khmer.jsonl` | formal Khmer letters: leave and resignation letters, cover letters, invitations, thank-you letters, notices, speeches, ខ្ញុំបាទ/នាងខ្ញុំ and closings |
 | `culture_religion.jsonl` | Buddhism basics, pagoda etiquette, Pchum Ben, the sampeah, explained respectfully |
-| `getting_around.jsonl` | tuk-tuks and ride apps, bargaining, shopping phrases, night safety |
-| `environment.jsonl` | plastic, recycling, climate change |
-| `sports.jsonl` | offside rule, Bokator, Kun Khmer |
-| `conversations_long.jsonl` | long 3–4 turn conversations: planning a business, a Siem Reap trip, an electricity bill, a child's birthday party |
-| `recipes.jsonl` | fish amok, rice without a cooker, samlor machu, quick egg dishes |
+| `getting_around.jsonl` | tuk-tuks and ride apps, bargaining, shopping phrases, night safety, buses and trips between provinces, asking directions; English and Khmer |
+| `environment.jsonl` | plastic, recycling, compost, saving electricity, the Tonle Sap, climate change; English and Khmer |
+| `sports.jsonl` | offside rule, Bokator, Kun Khmer, SEA Games, starting to run, home workouts, badminton and volleyball rules; English and Khmer |
+| `conversations_long.jsonl` | long 3–4 turn conversations: planning a business, trips, saving money, exam study, fixing a slow laptop, screen time, a wedding speech, raising chickens; English and Khmer |
+| `recipes.jsonl` | fish amok, lok lak, bobor, samlor machu, nom banh chok, iced coffee, food safety, budget and vegetarian menus; English and Khmer |
 | `english_lessons.jsonl` | English for Khmer speakers: a/an, tenses, did, office words, corrections, roleplay |
 | `cambodia_history_geo.jsonl` | independence (9 Nov 1953), 25 provinces, the Tonle Sap's reverse flow, Angkor, neighbors |
 | `how_to_tech.jsonl` | screenshots, freeing storage, Word to PDF, two-step verification |
-| `social_posts.jsonl` | Facebook and TikTok posts, captions, holiday notices |
+| `social_posts.jsonl` | Facebook and TikTok posts, captions, holiday notices, job posts, replies to bad reviews; English and Khmer |
 | `word_problems.jsonl` | everyday math with money, riel, rice and travel time |
 | `careful_requests.jsonl` | fake notes, exam cheating, fake news, weapons, private info: declined kindly with a helpful alternative |
 | `targeted_fixes.jsonl` | added after the first score: live info → suggest Search, translating into Khmer, the Download as Word button and paperclip, "Who is KSN?", percentages |
