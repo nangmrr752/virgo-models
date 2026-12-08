@@ -44,7 +44,7 @@ if [ "$EXPORT_ONLY" = 0 ] && [ "${GPU_GB:-0}" -lt 22 ]; then
 fi
 if [ $(( RAM_GB + SWAP_GB )) -lt 56 ]; then
   echo "❌ The merge needs about 55 GB of RAM + swap (this machine: $(( RAM_GB + SWAP_GB )) GB). Add swap, e.g.:"
-  echo "   sudo fallocate -l 64G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile"
+  echo "   sudo fallocate -l 32G /swapfile-virgo && sudo chmod 600 /swapfile-virgo && sudo mkswap /swapfile-virgo && sudo swapon /swapfile-virgo"
   PROBLEMS=1
 fi
 if [ "${DISK_GB:-0}" -lt 130 ]; then
@@ -57,6 +57,21 @@ if [ "$DRY" = 1 ]; then
   exec python scripts/export_gguf.py --base "$BASE" --adapter "$OUT" --name "$NAME" --dry-run
 fi
 [ "$PROBLEMS" = 1 ] && exit 1
+# This transformers must know the base model (Gemma 4 needs a recent one): checked from its small config file,
+# before the ~50 GB download and hours of work.
+python - "$BASE" <<'PY'
+import sys
+sys.path.insert(0, "chat")
+import transformers
+from virgo_chat import model_type
+kind = model_type(sys.argv[1])
+if not kind:
+    sys.exit(f"❌ Can't read {sys.argv[1]}'s config from Hugging Face: check HF_TOKEN and that its license is accepted.")
+if kind not in transformers.CONFIG_MAPPING.keys():
+    sys.exit(f"❌ transformers {transformers.__version__} doesn't know {kind!r} ({sys.argv[1]}). Update it, then run this again:\n"
+             "   python -m pip install -U transformers peft accelerate bitsandbytes")
+print(f"✅ transformers {transformers.__version__} knows {kind}")
+PY
 
 LOG="$ROOT/logs/$NAME-$(date +%Y%m%d-%H%M).log"
 git pull -q || echo "(git pull failed: training with the code and data already here)"

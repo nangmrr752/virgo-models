@@ -64,11 +64,31 @@ def turns(history):
     return msgs
 
 
+def model_type(name):
+    """The model_type in a model's config.json (a local folder or a Hugging Face repo), or "" if unreadable."""
+    try:
+        path = os.path.join(name, "config.json")
+        if not os.path.isfile(path):
+            from huggingface_hub import hf_hub_download
+
+            path = hf_hub_download(name, "config.json")
+        with open(path, encoding="utf-8") as f:
+            return str(json.load(f).get("model_type", ""))
+    except Exception:
+        return ""
+
+
 def load_causal(name, **kwargs):
     """A chat model by name. Gemma 3 (4B and up) and Gemma 4 are image+text models: they load with the
     image-text class when the text-only one refuses them."""
+    import transformers
     from transformers import AutoModelForCausalLM
 
+    kind = model_type(name)
+    known = getattr(getattr(transformers, "CONFIG_MAPPING", None), "keys", lambda: None)()
+    if kind and known is not None and kind not in known:
+        raise SystemExit(f"❌ This transformers ({transformers.__version__}) doesn't know {name} (model type {kind!r}) "
+                         "yet. Newer models like Gemma 4 need a newer one: python -m pip install -U transformers peft accelerate")
     try:
         return AutoModelForCausalLM.from_pretrained(name, **kwargs)
     except ValueError as err:
@@ -79,15 +99,16 @@ def load_causal(name, **kwargs):
         return AutoModelForImageTextToText.from_pretrained(name, **kwargs)
     except (ImportError, ValueError):
         pass
-    try:
-        from transformers import Gemma3ForConditionalGeneration
+    if kind in ("gemma3", ""):  # older transformers without the image-text auto class; never for other models
+        try:
+            from transformers import Gemma3ForConditionalGeneration
 
-        return Gemma3ForConditionalGeneration.from_pretrained(name, **kwargs)
-    except ValueError:
-        pass
+            return Gemma3ForConditionalGeneration.from_pretrained(name, **kwargs)
+        except (ImportError, ValueError):
+            pass
     if "does not recognize this architecture" in str(first) or "model type" in str(first):
-        raise SystemExit(f"❌ This transformers ({__import__('transformers').__version__}) doesn't know {name} yet "
-                         "(newer models like Gemma 4 need a newer one): python -m pip install -U transformers peft") from first
+        raise SystemExit(f"❌ This transformers ({transformers.__version__}) doesn't know {name} yet "
+                         "(newer models like Gemma 4 need a newer one): python -m pip install -U transformers peft accelerate") from first
     raise first
 
 
