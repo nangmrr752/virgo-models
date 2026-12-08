@@ -19,6 +19,7 @@ NAMES = {
     "Bayon-1.0-4B": ["Virgo-Bayon-1.0-4B", "Virgo-1.0-Bayon-4B"],
     "Angkor-1.0-12B": ["Virgo-Angkor-1.0-12B", "Virgo-1.0-Angkor-12B"],
     "Angkor-1.0-4B": ["Virgo-Angkor-1.0-4B", "Virgo-1.0-Angkor"],
+    "Angkor-2.0-26B": [],  # Angkor-2.0 trained on Virgo's data (scripts/train_angkor2.sh); Angkor-2.0 = the untrained backup
     # hearing (speech to text)
     "Angkor-1.0-STT": ["Virgo-Angkor-1.0-STT", "Virgo-1.0-Angkor-Hearing"],
     "Angkor-1.1-STT": [],

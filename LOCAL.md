@@ -34,6 +34,19 @@ Leave tmux with **Ctrl+B, D**; come back with `tmux attach`. Watch the GPU: `wat
 | `/opt/virgo-data/hf-cache/` | downloaded base models (Gemma) |
 | `/opt/virgo-models/env.sh` | `source /opt/virgo-models/env.sh` to work by hand in the right environment |
 
+## Angkor-2.0 trained on Virgo's data
+Angkor-2.0 (what the llama service runs) is Gemma 4 26B A4B used as it comes: it never learned from `chat/data`.
+This trains it, merges the result and makes the 4-bit GGUF that llama.cpp runs, then uploads **Angkor-2.0-26B** (private):
+```bash
+bash /opt/virgo-models/scripts/train_local.sh angkor2 --dry-run   # checks GPU, RAM and disk, prints the steps
+bash /opt/virgo-models/scripts/train_local.sh angkor2             # the real run (several hours)
+```
+Needs a 24 GB+ GPU, about 64 GB of RAM or swap for the merge, and about 130 GB of free disk. It ends with the line
+to put in `.env` (`VIRGO_LLAMA_MODEL=<org>/Angkor-2.0-26B:Q4_K_M`); restart the llama service, then
+`bash scripts/train_local.sh score`. The untrained Angkor-2.0 stays as it was, so switching back is one `.env` line.
+`--export-only` redoes the merge, GGUF and upload from the last training. Nobody has run this end to end yet:
+send the log from `/opt/virgo-data/logs/` if a step fails.
+
 ## 3. Run Virgo's server here (optional)
 A 24 GB GPU runs the whole server (chat 12B, hearing, voice) at your own address:
 ```bash

@@ -68,6 +68,9 @@ def main():
     p.add_argument("--merge", action="store_true", help="also save a merged full model")
     p.add_argument("--full-precision", action="store_true", help="don't load the base in 4 bits (needs more GPU memory)")
     p.add_argument("--batch", type=int, help="examples per step (default: 4, or 1 for 12B and up)")
+    p.add_argument("--targets", choices=["all", "attention"], default="all",
+                   help="layers that get LoRA: all (attention + MLP, default) or attention only (for mixture-of-experts "
+                        "models like Gemma 4 26B A4B, whose expert layers LoRA and 4-bit loading may not handle)")
     args = p.parse_args()
 
     tok = AutoTokenizer.from_pretrained(args.base)
@@ -97,7 +100,7 @@ def main():
 
     model = get_peft_model(model, LoraConfig(
         r=args.rank, lora_alpha=args.rank * 2, lora_dropout=0.05, task_type="CAUSAL_LM",
-        target_modules=["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"],
+        target_modules=["q_proj", "k_proj", "v_proj", "o_proj"] + ([] if args.targets == "attention" else ["gate_proj", "up_proj", "down_proj"]),
     ))
     model.print_trainable_parameters()
     # 12B and up: one example at a time (same effective batch of 16), 8-bit optimizer, so it fits a 16 GB T4.
